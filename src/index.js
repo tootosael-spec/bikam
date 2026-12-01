@@ -77,6 +77,7 @@ async function getAdminProfile(request, env) {
   if (denied) return denied;
   return json({ ok: true, profile: {
     store_id: member.id, slug: member.slug, role: member.role,
+    can_manage_products: !!member.can_manage_products, can_edit_prices: !!member.can_edit_prices,
     created_at: member.created_at, billing_due_at: member.billing_due_at,
     subscription_expires_at: member.subscription_expires_at,
     annual_price_sar: 120, first_year_days: 365
