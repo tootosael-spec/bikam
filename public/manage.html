@@ -72,6 +72,12 @@
       <h2>منتجات متجرك</h2>
       <div id="products-list" class="products-list">جارٍ تحميل المنتجات…</div>
     </section>
+    <section class="panel section-gap" id="support-panel">
+      <h2>التواصل مع إدارة التطبيق</h2>
+      <p>إذا احتجت مساعدة أو واجهتك مشكلة في استخدام «بكم؟»، تواصل مع فريق إدارة التطبيق مباشرة عبر واتساب.</p>
+      <a id="support-whatsapp-link" class="created-link" href="#" target="_blank" rel="noopener" hidden>مراسلة إدارة التطبيق عبر واتساب</a>
+      <p id="support-contact-message" class="message" aria-live="polite">جارٍ تحميل رقم التواصل…</p>
+    </section>
     <footer>صلاحيات مستقلة لكل مستخدم · بكم؟</footer>
   </main>
   <script>
@@ -96,6 +102,21 @@
       });
     }
     drawQr(document.querySelector("#my-qr"), location.href);
+    async function loadSupportContact(){
+      const link=document.querySelector("#support-whatsapp-link");
+      const message=document.querySelector("#support-contact-message");
+      try{
+        const response=await fetch("/api/support-contact",{cache:"no-store"});
+        const data=await response.json();
+        if(!response.ok)throw new Error(data.error||"تعذر تحميل رقم التواصل");
+        const number=String(data.whatsapp||"").replace(/[^0-9]/g,"");
+        if(!number){message.textContent="رقم واتساب الدعم غير متاح حالياً. يرجى المحاولة لاحقاً.";return;}
+        link.href="https://wa.me/"+number;
+        link.hidden=false;
+        message.textContent="اضغط على الزر لفتح محادثة واتساب مع إدارة التطبيق.";
+      }catch(error){message.textContent=error.message;}
+    }
+    loadSupportContact();
     document.querySelector("#save-my-qr").addEventListener("click",()=>{
       const canvas=document.querySelector("#my-qr");
       const a=document.createElement("a");a.download="bikam-my-access-qr.png";a.href=canvas.toDataURL("image/png");a.click();
