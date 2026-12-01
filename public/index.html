@@ -31,7 +31,10 @@
       <div id="scan-result" class="result" aria-live="polite">سيظهر السعر هنا.</div>
       <button id="scan-again" type="button" class="secondary" hidden>فحص منتج آخر</button>
     </section>
-    <section class="create-store-link"><a href="/create.html">هل تملك متجراً؟ أنشئ صفحة متجرك</a></section>
+    <section class="create-store-link">
+      <a href="/create.html">هل تملك متجراً؟ أنشئ صفحة متجرك</a>
+      <a id="invite-store-owner" href="https://wa.me/?text=" target="_blank" rel="noopener" style="margin-top:9px;background:#e9f6f2">تعرف صاحب بقالة؟ شاركه رابط التسجيل</a>
+    </section>
     <footer>بكم؟ · خدمة مجانية للزبائن</footer>
   </main>
   <script>
@@ -104,6 +107,8 @@
         notice.textContent="تم تحديد المتجر. أسعار المتاجر الأخرى لن تظهر هنا.";panel.hidden=false;
       }catch(e){notice.textContent=e.message;intro.textContent="تحقق من QR المتجر وحاول مرة أخرى.";}
     }
+    const inviteText="تعرف على بكم؟ خدمة تساعد زبائن البقالة على معرفة أسعار المنتجات بمسح الباركود. أنشئ صفحة متجرك من هنا: "+location.origin+"/create.html";
+    document.querySelector("#invite-store-owner").href="https://wa.me/?text="+encodeURIComponent(inviteText);
     window.addEventListener("pagehide",stopCamera);init();
   </script>
 </body>
