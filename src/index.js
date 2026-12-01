@@ -30,7 +30,7 @@ async function createStore(env, request) {
   const slug = "s-" + randomHex(6);
   try {
     const result = await env.DB.prepare(
-      "INSERT INTO stores (slug) VALUES (?)"
+      "INSERT INTO stores (slug, trial_ends_at) VALUES (?, datetime('now', '+14 days'))"
     ).bind(slug).run();
     const storeId = result.meta.last_row_id;
     await env.DB.prepare(
@@ -42,7 +42,7 @@ async function createStore(env, request) {
 
     return json({
       ok: true,
-      store: { slug },
+      store: { slug, trial_days: 14, annual_price_sar: 120 },
       customer_url: new URL("/?store=" + slug, request.url).toString(),
       management_url: new URL("/manage.html#" + token, request.url).toString(),
       warning: "رابط وQR الإدارة سريان. احفظهما ولا تشاركهما مع الزبائن."
@@ -58,7 +58,8 @@ async function authenticateStore(request, env) {
   return env.DB.prepare(
     "SELECT m.id AS member_id, m.store_id AS id, s.slug, m.role, m.can_manage_products, m.can_edit_prices " +
     "FROM store_members m JOIN stores s ON s.id = m.store_id " +
-    "WHERE m.token_hash = ? AND m.active = 1"
+    "WHERE m.token_hash = ? AND m.active = 1 AND s.manually_suspended = 0 " +
+    "AND (datetime(s.trial_ends_at) > CURRENT_TIMESTAMP OR datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP)"
   ).bind(await hashToken(match[1])).first();
 }
 
@@ -198,12 +199,25 @@ async function revokeManager(request, env, managerId) {
 }
 
 async function getCustomerSettings(slug, env) {
-  const store = await env.DB.prepare("SELECT id FROM stores WHERE slug = ?").bind(slug).first();
+  const store = await env.DB.prepare(
+    "SELECT id, trial_ends_at, subscription_expires_at, manually_suspended FROM stores WHERE slug = ?"
+  ).bind(slug).first();
   if (!store) return json({ error: "المتجر غير موجود." }, 404);
+  if (store.manually_suspended || !(await storeHasAccess(env, store.id))) {
+    return json({ error: "انتهت فترة التجربة أو الاشتراك. المتجر موقوف مؤقتاً حتى تجديد الاشتراك." }, 402);
+  }
   const settings = await env.DB.prepare(
     "SELECT scan_mode, result_detail, history_enabled, remember_scans FROM store_customer_settings WHERE store_id = ?"
   ).bind(store.id).first();
   return json({ ok: true, settings: settings || defaultSettings });
+}
+
+async function storeHasAccess(env, storeId) {
+  const row = await env.DB.prepare(
+    "SELECT 1 AS allowed FROM stores WHERE id = ? AND manually_suspended = 0 " +
+    "AND (datetime(trial_ends_at) > CURRENT_TIMESTAMP OR datetime(subscription_expires_at) > CURRENT_TIMESTAMP)"
+  ).bind(storeId).first();
+  return !!row;
 }
 
 async function lookupPrice(slug, barcode, env) {
@@ -211,9 +225,71 @@ async function lookupPrice(slug, barcode, env) {
     return json({ error: "بيانات البحث غير صحيحة." }, 400);
   }
   const row = await env.DB.prepare(
-    "SELECT sp.sale_price, sp.product_name AS name FROM stores s JOIN store_products sp ON sp.store_id = s.id WHERE s.slug = ? AND sp.barcode = ? AND sp.active = 1"
+    "SELECT sp.sale_price, sp.product_name AS name FROM stores s JOIN store_products sp ON sp.store_id = s.id " +
+    "WHERE s.slug = ? AND sp.barcode = ? AND sp.active = 1 AND s.manually_suspended = 0 " +
+    "AND (datetime(s.trial_ends_at) > CURRENT_TIMESTAMP OR datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP)"
   ).bind(slug, barcode).first();
-  return row ? json({ found: true, price: row.sale_price, name: row.name }) : json({ found: false });
+  if (row) return json({ found: true, price: row.sale_price, name: row.name });
+  const exists = await env.DB.prepare("SELECT id FROM stores WHERE slug = ?").bind(slug).first();
+  if (exists && !(await storeHasAccess(env, exists.id))) {
+    return json({ error: "المتجر موقوف مؤقتاً لانتهاء التجربة أو الاشتراك." }, 402);
+  }
+  return json({ found: false });
+}
+
+async function authenticateSuperAdmin(request, env) {
+  const match = (request.headers.get("Authorization") || "").match(/^Bearer ([a-f0-9]{64})$/i);
+  if (!match) return false;
+  const row = await env.DB.prepare(
+    "SELECT id FROM super_admin_sessions WHERE token_hash = ? AND datetime(expires_at) > CURRENT_TIMESTAMP"
+  ).bind(await hashToken(match[1])).first();
+  return !!row;
+}
+
+async function superAdminLogin(request, env) {
+  if (!env.SUPER_ADMIN_CODE) return json({ error: "لم يتم إعداد الرمز السري SUPER_ADMIN_CODE في إعدادات Cloudflare بعد." }, 503);
+  const body = await readJson(request);
+  const supplied = String(body?.code || "");
+  if (!supplied || supplied.length > 256) return json({ error: "أدخل الرمز السري." }, 400);
+  const [expectedHash, suppliedHash] = await Promise.all([hashToken(env.SUPER_ADMIN_CODE), hashToken(supplied)]);
+  if (expectedHash !== suppliedHash) return json({ error: "الرمز السري غير صحيح." }, 401);
+  const token = randomHex(32);
+  const expires = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString().replace("T", " ").slice(0, 19);
+  await env.DB.prepare("INSERT INTO super_admin_sessions (token_hash, expires_at) VALUES (?, ?)")
+    .bind(await hashToken(token), expires).run();
+  return json({ ok: true, token, expires_at: expires });
+}
+
+async function listSuperAdminStores(request, env) {
+  if (!(await authenticateSuperAdmin(request, env))) return json({ error: "انتهت جلسة الإدارة. سجل الدخول مجدداً." }, 401);
+  const result = await env.DB.prepare(
+    "SELECT s.id, s.slug, s.created_at, s.trial_ends_at, s.subscription_expires_at, s.manually_suspended, " +
+    "(SELECT COUNT(*) FROM store_products p WHERE p.store_id = s.id AND p.active = 1) AS products_count, " +
+    "CASE WHEN s.manually_suspended = 1 THEN 'suspended' " +
+    "WHEN datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP THEN 'paid' " +
+    "WHEN datetime(s.trial_ends_at) > CURRENT_TIMESTAMP THEN 'trial' ELSE 'expired' END AS subscription_status " +
+    "FROM stores s ORDER BY s.id DESC"
+  ).all();
+  return json({ ok: true, stores: result.results || [], annual_price_sar: 120, trial_days: 14 });
+}
+
+async function renewSuperAdminStore(request, env, storeId) {
+  if (!(await authenticateSuperAdmin(request, env))) return json({ error: "انتهت جلسة الإدارة. سجل الدخول مجدداً." }, 401);
+  const result = await env.DB.prepare(
+    "UPDATE stores SET subscription_expires_at = datetime(" +
+    "CASE WHEN datetime(subscription_expires_at) > CURRENT_TIMESTAMP THEN subscription_expires_at " +
+    "ELSE CURRENT_TIMESTAMP END, '+365 days'), manually_suspended = 0 WHERE id = ?"
+  ).bind(storeId).run();
+  if (!result.meta.changes) return json({ error: "المتجر غير موجود." }, 404);
+  return json({ ok: true });
+}
+
+async function suspendSuperAdminStore(request, env, storeId, suspended) {
+  if (!(await authenticateSuperAdmin(request, env))) return json({ error: "انتهت جلسة الإدارة. سجل الدخول مجدداً." }, 401);
+  const result = await env.DB.prepare("UPDATE stores SET manually_suspended = ? WHERE id = ?")
+    .bind(suspended ? 1 : 0, storeId).run();
+  if (!result.meta.changes) return json({ error: "المتجر غير موجود." }, 404);
+  return json({ ok: true });
 }
 
 export default {
@@ -222,6 +298,14 @@ export default {
     const path = url.pathname;
     if (path === "/api/health") return json({ ok: true, app: "bikam" });
     if (path === "/api/stores" && request.method === "POST") return createStore(env, request);
+    if (path === "/api/super/login" && request.method === "POST") return superAdminLogin(request, env);
+    if (path === "/api/super/stores" && request.method === "GET") return listSuperAdminStores(request, env);
+    const superRenewMatch = path.match(/^\\/api\\/super\\/stores\\/(\\d+)\\/renew$/);
+    if (superRenewMatch && request.method === "POST") return renewSuperAdminStore(request, env, superRenewMatch[1]);
+    const superSuspendMatch = path.match(/^\\/api\\/super\\/stores\\/(\\d+)\\/suspend$/);
+    if (superSuspendMatch && request.method === "POST") return suspendSuperAdminStore(request, env, superSuspendMatch[1], true);
+    const superResumeMatch = path.match(/^\\/api\\/super\\/stores\\/(\\d+)\\/resume$/);
+    if (superResumeMatch && request.method === "POST") return suspendSuperAdminStore(request, env, superResumeMatch[1], false);
     if (path === "/api/admin/products" && request.method === "POST") return saveProduct(request, env);
     if (path === "/api/admin/products" && request.method === "GET") return listAdminProducts(request, env);
     if (path === "/api/admin/customer-settings" && request.method === "GET") return getAdminSettings(request, env);
