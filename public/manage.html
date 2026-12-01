@@ -27,6 +27,15 @@
         <div><small>موعد استحقاق 120 ريالاً</small><b id="store-due">—</b></div>
       </div>
     </section>
+    <section class="panel section-gap" id="customer-qr-panel" hidden>
+      <h2>QR الزبائن</h2>
+      <p>اعرض هذا الرمز على باب البقالة ليفتح الزبائن صفحة أسعار متجرك.</p>
+      <div style="display:grid;place-items:center;background:#fff;border:1px solid #e6eeee;border-radius:16px;padding:14px;max-width:230px;margin:14px auto">
+        <canvas id="customer-qr"></canvas>
+      </div>
+      <a id="customer-store-link" class="created-link" href="#" target="_blank" rel="noopener"></a>
+      <button id="save-customer-qr" class="secondary" type="button">حفظ QR الزبائن</button>
+    </section>
     <section class="panel">
       <h2>QR دخولك الخاص</h2>
       <p>احتفظ بهذه الصفحة أو احفظ صورة QR للعودة إلى لوحة المتجر بسهولة.</p>
@@ -165,6 +174,10 @@
       }catch(error){message.textContent=error.message;}
     }
     loadSupportContact();
+    document.querySelector("#save-customer-qr").addEventListener("click",()=>{
+      const canvas=document.querySelector("#customer-qr");
+      const a=document.createElement("a");a.download="bikam-customer-qr.png";a.href=canvas.toDataURL("image/png");a.click();
+    });
     document.querySelector("#save-my-qr").addEventListener("click",()=>{
       const canvas=document.querySelector("#my-qr");
       const a=document.createElement("a");a.download="bikam-my-access-qr.png";a.href=canvas.toDataURL("image/png");a.click();
@@ -180,6 +193,13 @@
         document.querySelector("#store-created").textContent=date(p.created_at);
         document.querySelector("#store-due").textContent=date(p.subscription_expires_at&&new Date(p.subscription_expires_at.replace(" ","T")+"Z")>new Date()?p.subscription_expires_at:p.billing_due_at);
         document.querySelector("#store-role-title").textContent=p.role==="owner"?"لوحة المالك":"لوحة مدير الإدخالات";
+        if(p.role==="owner"){
+          const customerUrl=location.origin+"/?store="+encodeURIComponent(p.slug);
+          document.querySelector("#customer-qr-panel").hidden=false;
+          document.querySelector("#customer-store-link").href=customerUrl;
+          document.querySelector("#customer-store-link").textContent=customerUrl;
+          drawQr(document.querySelector("#customer-qr"),customerUrl);
+        }
         document.querySelector("#store-role-description").textContent=p.role==="owner"?
           "كل أدوات متجرك في مكان واحد، مع تحكم كامل بالمديرين والإعدادات.":
           (p.can_edit_prices?"أضف المنتجات وحدّث أسعارها حسب الصلاحية الممنوحة لك.":"أضف المنتجات الجديدة؛ تعديل أسعار المنتجات الحالية متاح للمالك فقط.");
