@@ -238,6 +238,24 @@ async function lookupPrice(slug, barcode, env) {
   return json({ found: false });
 }
 
+async function getSupportContact(env) {
+  const row = await env.DB.prepare("SELECT setting_value FROM platform_settings WHERE setting_key = 'support_whatsapp'").first();
+  return json({ ok: true, whatsapp: row?.setting_value || "" });
+}
+
+async function updateSupportContact(request, env) {
+  if (!(await authenticateSuperAdmin(request, env))) return json({ error: "انتهت جلسة الإدارة. سجل الدخول مجدداً." }, 401);
+  const body = await readJson(request);
+  const raw = String(body?.whatsapp || "").trim();
+  const number = raw.replace(/[^0-9]/g, "");
+  if (number && (number.length < 8 || number.length > 15)) return json({ error: "أدخل رقم واتساب صحيحاً مع مفتاح الدولة." }, 400);
+  await env.DB.prepare(
+    "INSERT INTO platform_settings (setting_key, setting_value, updated_at) VALUES ('support_whatsapp', ?, CURRENT_TIMESTAMP) " +
+    "ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = CURRENT_TIMESTAMP"
+  ).bind(number).run();
+  return json({ ok: true, whatsapp: number });
+}
+
 async function authenticateSuperAdmin(request, env) {
   const match = (request.headers.get("Authorization") || "").match(/^Bearer ([a-f0-9]{64})$/i);
   if (!match) return false;
@@ -300,6 +318,8 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === "/api/health") return json({ ok: true, app: "bikam" });
+    if (path === "/api/support-contact" && request.method === "GET") return getSupportContact(env);
+    if (path === "/api/super/support-contact" && request.method === "PUT") return updateSupportContact(request, env);
     if (path === "/api/stores" && request.method === "POST") return createStore(env, request);
     if (path === "/api/super/login" && request.method === "POST") return superAdminLogin(request, env);
     if (path === "/api/super/stores" && request.method === "GET") return listSuperAdminStores(request, env);
