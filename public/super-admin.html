@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>الإدارة العليا · بكم؟</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .admin-stat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0}
+    .stat{padding:14px;border:1px solid #30485b;border-radius:14px;background:#0d1927}
+    .stat b{display:block;font-size:25px;color:#65e1c1}
+    .stat small{color:#9fb3c2}
+    .store-card{padding:15px;border:1px solid #30485b;border-radius:15px;background:#0d1927;margin-top:12px}
+    .store-head{display:flex;justify-content:space-between;gap:10px;align-items:center}
+    .store-head strong{font-size:16px}
+    .status{font-size:12px;border-radius:20px;padding:5px 10px;background:#244052;color:#dcecf5;white-space:nowrap}
+    .status.paid{background:#123d35;color:#78ebc8}.status.expired,.status.suspended{background:#4b292c;color:#ffb4b4}.status.trial{background:#3c351c;color:#f4dc8a}
+    .store-meta{display:grid;gap:5px;color:#a9bdca;font-size:13px;margin:12px 0}
+    .store-actions{display:flex;gap:8px;flex-wrap:wrap}
+    .store-actions button{flex:1;min-width:125px;min-height:42px;padding:8px 12px;font-size:13px}
+    .store-actions .danger{background:#63363b;color:#ffe6e6}
+    .admin-toolbar{display:flex;gap:8px;margin:12px 0}
+    .admin-toolbar input{flex:1;min-width:0;padding:12px;border:1px solid #385064;border-radius:12px;background:#0d1927;color:#fff;font:inherit}
+    .muted{color:#9fb3c2;font-size:12px;line-height:1.8}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar"><a class="brand" href="/">بكم؟</a><span class="tag">الإدارة العليا</span></header>
+    <section class="hero compact">
+      <div class="eyebrow">لوحة تحكم المنصة</div>
+      <h1>إدارة <span>المتاجر</span></h1>
+      <p>تحكم مركزي باشتراكات المتاجر وحالاتها. الدخول برمز سري فقط.</p>
+    </section>
+    <section class="panel" id="login-panel">
+      <h2>دخول الإدارة العليا</h2>
+      <p>أدخل الرمز السري المخصص للإدارة العليا.</p>
+      <form id="login-form" class="form">
+        <label>الرمز السري<input name="code" type="password" autocomplete="current-password" required></label>
+        <button type="submit">دخول آمن</button>
+      </form>
+      <p id="login-message" class="message" aria-live="polite"></p>
+      <p class="muted">لا يوجد بريد إلكتروني أو حساب مستخدم. يجب إعداد الرمز السري في Cloudflare باسم SUPER_ADMIN_CODE قبل الدخول.</p>
+    </section>
+    <section class="panel" id="dashboard" hidden>
+      <div class="store-head"><h2 style="margin:0">ملخص المنصة</h2><button id="logout" class="secondary" type="button" style="margin:0;width:auto">خروج</button></div>
+      <div class="admin-stat">
+        <div class="stat"><b id="total-count">0</b><small>إجمالي المتاجر</small></div>
+        <div class="stat"><b id="active-count">0</b><small>تجربة أو اشتراك ساري</small></div>
+        <div class="stat"><b id="expired-count">0</b><small>منتهية / مجمدة</small></div>
+        <div class="stat"><b>120 ر.س</b><small>الاشتراك السنوي · 365 يوماً</small></div>
+      </div>
+      <div class="notice">التجربة المجانية 14 يوماً من إنشاء المتجر. بعد انتهائها دون اشتراك، يتوقف الوصول إلى بيانات هذا المتجر فقط. عند تأكيد استلام 120 ريالاً، فعّل سنة جديدة.</div>
+      <div class="admin-toolbar"><input id="search" placeholder="ابحث برقم المتجر أو رابطه…" autocomplete="off"><button id="refresh" type="button" class="secondary" style="margin:0">تحديث</button></div>
+      <div id="stores-list" class="products-list">جارٍ تحميل المتاجر…</div>
+      <p id="dashboard-message" class="message" aria-live="polite"></p>
+    </section>
+    <footer>إدارة المنصة · بكم؟</footer>
+  </main>
+  <script>
+    const loginPanel=document.querySelector("#login-panel");
+    const dashboard=document.querySelector("#dashboard");
+    const loginMessage=document.querySelector("#login-message");
+    const dashboardMessage=document.querySelector("#dashboard-message");
+    const list=document.querySelector("#stores-list");
+    let adminToken=sessionStorage.getItem("bikam_super_token")||"";
+    let stores=[];
+    const headers=()=>({"Authorization":"Bearer "+adminToken,"Content-Type":"application/json"});
+    const say=(el,msg,bad=false)=>{el.textContent=msg;el.classList.toggle("error",bad);};
+    async function request(path,options={}){
+      const response=await fetch(path,{...options,headers:{...headers(),...(options.headers||{})},cache:"no-store"});
+      const data=await response.json().catch(()=>({error:"تعذر قراءة الاستجابة"}));
+      if(!response.ok)throw new Error(data.error||"حدث خطأ");
+      return data;
+    }
+    document.querySelector("#login-form").addEventListener("submit",async e=>{
+      e.preventDefault();
+      const button=e.currentTarget.querySelector("button");button.disabled=true;
+      try{
+        const code=new FormData(e.currentTarget).get("code");
+        const response=await fetch("/api/super/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+        const data=await response.json();if(!response.ok)throw new Error(data.error||"تعذر الدخول");
+        adminToken=data.token;sessionStorage.setItem("bikam_super_token",adminToken);
+        loginPanel.hidden=true;dashboard.hidden=false;await loadStores();
+      }catch(err){say(loginMessage,err.message,true);}
+      finally{button.disabled=false;}
+    });
+    function dateText(value){
+      if(!value)return "غير مسجل";
+      const d=new Date(value.replace(" ","T")+"Z");
+      return Number.isNaN(d.getTime())?value:d.toLocaleDateString("ar-SA");
+    }
+    function statusInfo(s){
+      if(s.subscription_status==="paid")return ["اشتراك سنوي ساري","paid"];
+      if(s.subscription_status==="trial")return ["تجربة مجانية","trial"];
+      if(s.subscription_status==="suspended")return ["مجمّد يدوياً","suspended"];
+      return ["انتهت المهلة · مجمّد","expired"];
+    }
+    function renderStores(){
+      const q=document.querySelector("#search").value.trim().toLowerCase();
+      const filtered=stores.filter(s=>String(s.id).includes(q)||s.slug.toLowerCase().includes(q));
+      list.replaceChildren();
+      if(!filtered.length){list.textContent="لا توجد متاجر مطابقة.";return;}
+      filtered.forEach(s=>{
+        const card=document.createElement("article");card.className="store-card";
+        const head=document.createElement("div");head.className="store-head";
+        const title=document.createElement("strong");title.textContent="متجر #"+s.id+" · "+s.slug;
+        const status=document.createElement("span");const info=statusInfo(s);status.className="status "+info[1];status.textContent=info[0];
+        head.append(title,status);
+        const meta=document.createElement("div");meta.className="store-meta";
+        const created=document.createElement("span");created.textContent="تاريخ الإنشاء: "+dateText(s.created_at);
+        const trial=document.createElement("span");trial.textContent="نهاية التجربة: "+dateText(s.trial_ends_at);
+        const expiry=document.createElement("span");expiry.textContent="نهاية الاشتراك: "+dateText(s.subscription_expires_at);
+        const products=document.createElement("span");products.textContent="المنتجات النشطة: "+s.products_count;
+        meta.append(created,trial,expiry,products);
+        const actions=document.createElement("div");actions.className="store-actions";
+        const renew=document.createElement("button");renew.type="button";renew.textContent="تأكيد استلام 120 ر.س وتفعيل سنة";
+        renew.addEventListener("click",async()=>{
+          if(!confirm("هل تأكدت من استلام 120 ريالاً من هذا المتجر؟ سيُفعّل الاشتراك لمدة سنة."))return;
+          try{await request("/api/super/stores/"+s.id+"/renew",{method:"POST"});say(dashboardMessage,"تم تفعيل الاشتراك السنوي للمتجر #"+s.id);await loadStores();}
+          catch(err){say(dashboardMessage,err.message,true);}
+        });
+        const toggle=document.createElement("button");toggle.type="button";toggle.className="danger";
+        toggle.textContent=s.manually_suspended?"إلغاء التجميد اليدوي":"تجميد المتجر يدوياً";
+        toggle.addEventListener("click",async()=>{
+          const action=s.manually_suspended?"resume":"suspend";
+          if(!confirm(s.manually_suspended?"إلغاء التجميد اليدوي؟ إذا انتهت التجربة والاشتراك سيظل المتجر غير متاح.":"تجميد بيانات هذا المتجر مؤقتاً؟"))return;
+          try{await request("/api/super/stores/"+s.id+"/"+action,{method:"POST"});await loadStores();}
+          catch(err){say(dashboardMessage,err.message,true);}
+        });
+        actions.append(renew,toggle);card.append(head,meta,actions);list.append(card);
+      });
+    }
+    async function loadStores(){
+      try{
+        const data=await request("/api/super/stores");stores=data.stores||[];
+        document.querySelector("#total-count").textContent=stores.length;
+        document.querySelector("#active-count").textContent=stores.filter(s=>["trial","paid"].includes(s.subscription_status)).length;
+        document.querySelector("#expired-count").textContent=stores.filter(s=>["expired","suspended"].includes(s.subscription_status)).length;
+        renderStores();say(dashboardMessage,"تم تحديث بيانات المتاجر.");
+      }catch(err){
+        if(err.message.includes("جلسة")){sessionStorage.removeItem("bikam_super_token");adminToken="";dashboard.hidden=true;loginPanel.hidden=false;}
+        say(dashboardMessage,err.message,true);
+      }
+    }
+    document.querySelector("#refresh").addEventListener("click",loadStores);
+    document.querySelector("#search").addEventListener("input",renderStores);
+    document.querySelector("#logout").addEventListener("click",()=>{
+      sessionStorage.removeItem("bikam_super_token");adminToken="";dashboard.hidden=true;loginPanel.hidden=false;
+    });
+    if(adminToken){loginPanel.hidden=true;dashboard.hidden=false;loadStores();}
+  </script>
+</body>
+</html>
