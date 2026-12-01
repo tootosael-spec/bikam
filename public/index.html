@@ -4,25 +4,129 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101827">
+  <meta name="description" content="امسح باركود المنتج واعرف سعره في هذا المتجر.">
   <title>بكم؟</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <main class="shell">
-    <header class="topbar"><span class="brand">بكم؟</span><span class="tag">اعرف السعر قبل الشراء</span></header>
+    <header class="topbar"><span class="brand">بكم؟</span><span class="tag">امسح الباركود واعرف السعر</span></header>
     <section class="hero">
-      <div class="eyebrow">ماسح أسعار البقالة</div>
-      <h1>امسح الباركود<br><span>واعرف السعر</span></h1>
-      <p>افتح رابط المتجر أو امسح QR الخاص به، ثم افحص باركود المنتج لمعرفة سعره في هذا المتجر.</p>
-      <div class="notice">ابدأ بمسح QR المتجر حتى تظهر الأسعار الصحيحة الخاصة به.</div>
+      <div class="eyebrow" id="store-label">فاحص أسعار المتجر</div>
+      <h1>اعرف السعر<br><span>قبل الشراء</span></h1>
+      <p id="intro">امسح باركود المنتج لمعرفة سعره في هذا المتجر.</p>
+      <div class="notice" id="store-notice">افتح هذه الصفحة من QR البقالة لعرض أسعارها.</div>
     </section>
-    <section class="panel">
+    <section class="panel" id="scanner-panel" hidden>
       <div class="panel-icon">⌗</div>
-      <h2>أنت الآن في الصفحة الرئيسية</h2>
-      <p>عند فتح رابط متجر محدد ستظهر أداة فحص المنتجات وأسعار ذلك المتجر فقط.</p>
+      <h2>فحص باركود المنتج</h2>
+      <p>وجّه كاميرا جوالك إلى الباركود، أو أدخل الرقم يدوياً.</p>
+      <button id="start-camera" type="button">تشغيل الكاميرا</button>
+      <video id="camera" playsinline muted hidden></video>
+      <form id="manual-form" class="form">
+        <label>رقم الباركود<input id="barcode-input" inputmode="numeric" autocomplete="off" required placeholder="أدخل رقم الباركود"></label>
+        <button type="submit">اعرف السعر</button>
+      </form>
+      <div id="scan-result" class="result" aria-live="polite">سيظهر السعر هنا.</div>
+      <button id="scan-again" type="button" class="secondary" hidden>فحص منتج آخر</button>
     </section>
     <footer>بكم؟ · خدمة مجانية للزبائن</footer>
   </main>
+  <script>
+    const params=new URLSearchParams(location.search);
+    let store=params.get("store")||"";
+    const panel=document.querySelector("#scanner-panel");
+    const notice=document.querySelector("#store-notice");
+    const intro=document.querySelector("#intro");
+    const result=document.querySelector("#scan-result");
+    const video=document.querySelector("#camera");
+    let stream=null, detector=null, scanActive=false, scanMode="single", resultDetail="price_only";
+
+    function stopCamera(){
+      scanActive=false;
+      if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+      video.hidden=true;
+      document.querySelector("#start-camera").hidden=false;
+    }
+    function showResult(data){
+      stopCamera();
+      result.replaceChildren();
+      if(!data.found){result.textContent="لم نعثر على سعر لهذا المنتج في هذا المتجر.";return;}
+      if(resultDetail==="product_name_and_price"){
+        const name=document.createElement("div");name.textContent=data.name;name.className="result-name";result.append(name);
+      }
+      const price=document.createElement("strong");price.textContent=Number(data.price).toFixed(2)+" ر.س";price.className="price";result.append(price);
+      document.querySelector("#scan-again").hidden=false;
+    }
+    async function lookup(code){
+      const clean=String(code||"").trim();
+      if(!clean)return;
+      result.textContent="جارٍ البحث عن السعر…";
+      try{
+        const r=await fetch("/api/stores/"+encodeURIComponent(store)+"/products/"+encodeURIComponent(clean),{cache:"no-store"});
+        const data=await r.json();
+        if(!r.ok)throw new Error(data.error||"تعذر البحث");
+        showResult(data);
+      }catch(e){result.textContent=e.message;}
+    }
+    document.querySelector("#manual-form").addEventListener("submit",e=>{
+      e.preventDefault();lookup(document.querySelector("#barcode-input").value);
+    });
+    document.querySelector("#scan-again").addEventListener("click",()=>{
+      result.textContent="امسح منتجاً آخر أو أدخل الباركود.";
+      document.querySelector("#scan-again").hidden=true;
+      document.querySelector("#barcode-input").value="";
+      if(scanMode==="continuous") startCamera();
+    });
+    async function startCamera(){
+      if(!("BarcodeDetector" in window)){
+        result.textContent="المسح بالكاميرا غير مدعوم في هذا المتصفح. استخدم خانة الباركود اليدوية.";
+        return;
+      }
+      try{
+        detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
+        stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+        video.srcObject=stream;video.hidden=false;await video.play();
+        document.querySelector("#start-camera").hidden=true;scanActive=true;scanFrame();
+      }catch(e){stopCamera();result.textContent="تعذر تشغيل الكاميرا. تحقق من إذن الكاميرا أو أدخل الباركود يدوياً.";}
+    }
+    async function scanFrame(){
+      if(!scanActive)return;
+      try{
+        const codes=await detector.detect(video);
+        if(codes.length){
+          const code=codes[0].rawValue;
+          if(scanMode==="single") { lookup(code);return; }
+          result.textContent="تمت قراءة "+code+" — جارٍ البحث…";
+          await lookup(code);
+          if(scanMode==="continuous" && scanActive) requestAnimationFrame(scanFrame);
+          return;
+        }
+      }catch{}
+      if(scanActive) requestAnimationFrame(scanFrame);
+    }
+    document.querySelector("#start-camera").addEventListener("click",startCamera);
+
+    async function init(){
+      if(!store){
+        notice.textContent="امسح QR الخاص بالبقالة للدخول إلى متجرها.";
+        intro.textContent="تطبيق واحد لجميع المتاجر. كل متجر له أسعار مستقلة.";
+        return;
+      }
+      try{
+        const r=await fetch("/api/stores/"+encodeURIComponent(store)+"/customer-settings",{cache:"no-store"});
+        const data=await r.json();
+        if(!r.ok)throw new Error(data.error||"المتجر غير متاح");
+        scanMode=data.settings.scan_mode;
+        resultDetail=data.settings.result_detail;
+        document.querySelector("#store-label").textContent="أنت تتصفح أسعار هذا المتجر";
+        notice.textContent="تم تحديد المتجر. أسعار المتاجر الأخرى لن تظهر هنا.";
+        panel.hidden=false;
+      }catch(e){notice.textContent=e.message;intro.textContent="تحقق من QR المتجر وحاول مرة أخرى.";}
+    }
+    window.addEventListener("pagehide",stopCamera);
+    init();
+  </script>
 </body>
 </html>
