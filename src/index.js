@@ -56,15 +56,16 @@ async function authenticateStore(request, env) {
   const match = (request.headers.get("Authorization") || "").match(/^Bearer ([a-f0-9]{64})$/i);
   if (!match) return null;
   return env.DB.prepare(
-    "SELECT m.id AS member_id, m.store_id AS id, s.slug, m.role, m.can_manage_products, m.can_edit_prices " +
+    "SELECT m.id AS member_id, m.store_id AS id, s.slug, m.role, m.can_manage_products, m.can_edit_prices, " +
+    "CASE WHEN s.manually_suspended = 0 AND (datetime(s.trial_ends_at) > CURRENT_TIMESTAMP OR datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP) THEN 1 ELSE 0 END AS subscription_active " +
     "FROM store_members m JOIN stores s ON s.id = m.store_id " +
-    "WHERE m.token_hash = ? AND m.active = 1 AND s.manually_suspended = 0 " +
-    "AND (datetime(s.trial_ends_at) > CURRENT_TIMESTAMP OR datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP)"
+    "WHERE m.token_hash = ? AND m.active = 1"
   ).bind(await hashToken(match[1])).first();
 }
 
 function requireMember(member, permission = null) {
   if (!member) return json({ error: "رابط الدخول غير صالح أو تم إلغاء صلاحيته." }, 401);
+  if (!member.subscription_active) return json({ error: "انتهت فترة التجربة أو الاشتراك. بيانات المتجر مجمّدة مؤقتاً حتى التجديد." }, 402);
   if (member.role === "owner") return null;
   if (permission && !member[permission]) return json({ error: "ليست لديك صلاحية تنفيذ هذه العملية." }, 403);
   return null;
