@@ -31,6 +31,7 @@
       <div id="scan-result" class="result" aria-live="polite">سيظهر السعر هنا.</div>
       <button id="scan-again" type="button" class="secondary" hidden>فحص منتج آخر</button>
     </section>
+    <section class="create-store-link"><a href="/create.html">هل تملك متجراً؟ أنشئ صفحة متجرك</a></section>
     <footer>بكم؟ · خدمة مجانية للزبائن</footer>
   </main>
   <script>
@@ -50,8 +51,7 @@
       document.querySelector("#start-camera").hidden=false;
     }
     function showResult(data){
-      stopCamera();
-      result.replaceChildren();
+      stopCamera();result.replaceChildren();
       if(!data.found){result.textContent="لم نعثر على سعر لهذا المنتج في هذا المتجر.";return;}
       if(resultDetail==="product_name_and_price"){
         const name=document.createElement("div");name.textContent=data.name;name.className="result-name";result.append(name);
@@ -60,30 +60,22 @@
       document.querySelector("#scan-again").hidden=false;
     }
     async function lookup(code){
-      const clean=String(code||"").trim();
-      if(!clean)return;
+      const clean=String(code||"").trim();if(!clean)return;
       result.textContent="جارٍ البحث عن السعر…";
       try{
         const r=await fetch("/api/stores/"+encodeURIComponent(store)+"/products/"+encodeURIComponent(clean),{cache:"no-store"});
-        const data=await r.json();
-        if(!r.ok)throw new Error(data.error||"تعذر البحث");
+        const data=await r.json();if(!r.ok)throw new Error(data.error||"تعذر البحث");
         showResult(data);
       }catch(e){result.textContent=e.message;}
     }
-    document.querySelector("#manual-form").addEventListener("submit",e=>{
-      e.preventDefault();lookup(document.querySelector("#barcode-input").value);
-    });
+    document.querySelector("#manual-form").addEventListener("submit",e=>{e.preventDefault();lookup(document.querySelector("#barcode-input").value);});
     document.querySelector("#scan-again").addEventListener("click",()=>{
       result.textContent="امسح منتجاً آخر أو أدخل الباركود.";
-      document.querySelector("#scan-again").hidden=true;
-      document.querySelector("#barcode-input").value="";
-      if(scanMode==="continuous") startCamera();
+      document.querySelector("#scan-again").hidden=true;document.querySelector("#barcode-input").value="";
+      if(scanMode==="continuous")startCamera();
     });
     async function startCamera(){
-      if(!("BarcodeDetector" in window)){
-        result.textContent="المسح بالكاميرا غير مدعوم في هذا المتصفح. استخدم خانة الباركود اليدوية.";
-        return;
-      }
+      if(!("BarcodeDetector" in window)){result.textContent="المسح بالكاميرا غير مدعوم في هذا المتصفح. استخدم خانة الباركود اليدوية.";return;}
       try{
         detector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
         stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
@@ -95,38 +87,24 @@
       if(!scanActive)return;
       try{
         const codes=await detector.detect(video);
-        if(codes.length){
-          const code=codes[0].rawValue;
-          if(scanMode==="single") { lookup(code);return; }
-          result.textContent="تمت قراءة "+code+" — جارٍ البحث…";
-          await lookup(code);
-          if(scanMode==="continuous" && scanActive) requestAnimationFrame(scanFrame);
-          return;
-        }
+        if(codes.length){const code=codes[0].rawValue;if(scanMode==="single"){lookup(code);return;}
+          result.textContent="تمت قراءة "+code+" — جارٍ البحث…";await lookup(code);
+          if(scanMode==="continuous"&&scanActive)requestAnimationFrame(scanFrame);return;}
       }catch{}
-      if(scanActive) requestAnimationFrame(scanFrame);
+      if(scanActive)requestAnimationFrame(scanFrame);
     }
     document.querySelector("#start-camera").addEventListener("click",startCamera);
-
     async function init(){
-      if(!store){
-        notice.textContent="امسح QR الخاص بالبقالة للدخول إلى متجرها.";
-        intro.textContent="تطبيق واحد لجميع المتاجر. كل متجر له أسعار مستقلة.";
-        return;
-      }
+      if(!store){notice.textContent="امسح QR الخاص بالبقالة للدخول إلى متجرها.";intro.textContent="تطبيق واحد لجميع المتاجر. كل متجر له أسعار مستقلة.";return;}
       try{
         const r=await fetch("/api/stores/"+encodeURIComponent(store)+"/customer-settings",{cache:"no-store"});
-        const data=await r.json();
-        if(!r.ok)throw new Error(data.error||"المتجر غير متاح");
-        scanMode=data.settings.scan_mode;
-        resultDetail=data.settings.result_detail;
+        const data=await r.json();if(!r.ok)throw new Error(data.error||"المتجر غير متاح");
+        scanMode=data.settings.scan_mode;resultDetail=data.settings.result_detail;
         document.querySelector("#store-label").textContent="أنت تتصفح أسعار هذا المتجر";
-        notice.textContent="تم تحديد المتجر. أسعار المتاجر الأخرى لن تظهر هنا.";
-        panel.hidden=false;
+        notice.textContent="تم تحديد المتجر. أسعار المتاجر الأخرى لن تظهر هنا.";panel.hidden=false;
       }catch(e){notice.textContent=e.message;intro.textContent="تحقق من QR المتجر وحاول مرة أخرى.";}
     }
-    window.addEventListener("pagehide",stopCamera);
-    init();
+    window.addEventListener("pagehide",stopCamera);init();
   </script>
 </body>
 </html>
