@@ -15,6 +15,12 @@ const readJson = async request => {
   try { return await request.json(); } catch { return null; }
 };
 
+async function writeAudit(env, storeId, memberId, action, details = null) {
+  await env.DB.prepare(
+    "INSERT INTO audit_log (store_id, member_id, action, details) VALUES (?, ?, ?, ?)"
+  ).bind(storeId, memberId, action, details ? JSON.stringify(details) : null).run();
+}
+
 async function createStore(env, request) {
   const body = await readJson(request);
   if (!body || body.confirm !== true) return json({ error: "أكّد إنشاء المتجر." }, 400);
@@ -24,18 +30,22 @@ async function createStore(env, request) {
   const slug = "s-" + randomHex(6);
   try {
     const result = await env.DB.prepare(
-      "INSERT INTO stores (slug, password_hash) VALUES (?, ?)"
-    ).bind(slug, tokenHash).run();
+      "INSERT INTO stores (slug) VALUES (?)"
+    ).bind(slug).run();
+    const storeId = result.meta.last_row_id;
     await env.DB.prepare(
       "INSERT INTO store_customer_settings (store_id) VALUES (?)"
-    ).bind(result.meta.last_row_id).run();
+    ).bind(storeId).run();
+    await env.DB.prepare(
+      "INSERT INTO store_members (store_id, role, token_hash, can_manage_products, can_edit_prices) VALUES (?, 'owner', ?, 1, 1)"
+    ).bind(storeId, tokenHash).run();
 
     return json({
       ok: true,
       store: { slug },
       customer_url: new URL("/?store=" + slug, request.url).toString(),
       management_url: new URL("/manage.html#" + token, request.url).toString(),
-      warning: "رابط الإدارة سري. احفظه الآن؛ المفتاح لن يظهر مرة أخرى."
+      warning: "رابط وQR الإدارة سريان. احفظهما ولا تشاركهما مع الزبائن."
     }, 201);
   } catch {
     return json({ error: "تعذر إنشاء المتجر. تأكد من تجهيز قاعدة البيانات." }, 503);
@@ -45,13 +55,24 @@ async function createStore(env, request) {
 async function authenticateStore(request, env) {
   const match = (request.headers.get("Authorization") || "").match(/^Bearer ([a-f0-9]{64})$/i);
   if (!match) return null;
-  return env.DB.prepare("SELECT id, slug FROM stores WHERE password_hash = ?")
-    .bind(await hashToken(match[1])).first();
+  return env.DB.prepare(
+    "SELECT m.id AS member_id, m.store_id AS id, s.slug, m.role, m.can_manage_products, m.can_edit_prices " +
+    "FROM store_members m JOIN stores s ON s.id = m.store_id " +
+    "WHERE m.token_hash = ? AND m.active = 1"
+  ).bind(await hashToken(match[1])).first();
+}
+
+function requireMember(member, permission = null) {
+  if (!member) return json({ error: "رابط الدخول غير صالح أو تم إلغاء صلاحيته." }, 401);
+  if (member.role === "owner") return null;
+  if (permission && !member[permission]) return json({ error: "ليست لديك صلاحية تنفيذ هذه العملية." }, 403);
+  return null;
 }
 
 async function saveProduct(request, env) {
-  const store = await authenticateStore(request, env);
-  if (!store) return json({ error: "رابط الإدارة غير صالح." }, 401);
+  const member = await authenticateStore(request, env);
+  const denied = requireMember(member, "can_manage_products");
+  if (denied) return denied;
   const body = await readJson(request);
   const barcode = String(body?.barcode || "").trim();
   const name = String(body?.name || "").trim();
@@ -60,13 +81,20 @@ async function saveProduct(request, env) {
       !Number.isFinite(price) || price < 0 || price > 10000000) {
     return json({ error: "أدخل باركود واسم منتج وسعراً صحيحاً." }, 400);
   }
+  if (member.role === "manager" && !member.can_edit_prices) {
+    const existing = await env.DB.prepare(
+      "SELECT 1 FROM store_products WHERE store_id = ? AND barcode = ?"
+    ).bind(member.id, barcode).first();
+    if (existing) return json({ error: "صلاحيتك تسمح بإضافة منتجات جديدة فقط، ولا تسمح بتعديل أسعار المنتجات الحالية." }, 403);
+  }
   try {
     await env.DB.prepare(
       "INSERT INTO products (barcode, name) VALUES (?, ?) ON CONFLICT(barcode) DO NOTHING"
     ).bind(barcode, name).run();
     await env.DB.prepare(
       "INSERT INTO store_products (store_id, barcode, product_name, sale_price, active) VALUES (?, ?, ?, ?, 1) ON CONFLICT(store_id, barcode) DO UPDATE SET product_name = excluded.product_name, sale_price = excluded.sale_price, active = 1, updated_at = CURRENT_TIMESTAMP"
-    ).bind(store.id, barcode, name, price).run();
+    ).bind(member.id, barcode, name, price).run();
+    await writeAudit(env, member.id, member.member_id, "product_saved", { barcode, price });
     return json({ ok: true });
   } catch {
     return json({ error: "تعذر حفظ المنتج. تحقق من تجهيز قاعدة البيانات." }, 503);
@@ -74,11 +102,12 @@ async function saveProduct(request, env) {
 }
 
 async function listAdminProducts(request, env) {
-  const store = await authenticateStore(request, env);
-  if (!store) return json({ error: "رابط الإدارة غير صالح." }, 401);
+  const member = await authenticateStore(request, env);
+  const denied = requireMember(member, "can_manage_products");
+  if (denied) return denied;
   const result = await env.DB.prepare(
     "SELECT barcode, product_name AS name, sale_price AS price, active FROM store_products WHERE store_id = ? ORDER BY updated_at DESC"
-  ).bind(store.id).all();
+  ).bind(member.id).all();
   return json({ ok: true, products: result.results || [] });
 }
 
@@ -88,17 +117,21 @@ const defaultSettings = {
 };
 
 async function getAdminSettings(request, env) {
-  const store = await authenticateStore(request, env);
-  if (!store) return json({ error: "رابط الإدارة غير صالح." }, 401);
+  const member = await authenticateStore(request, env);
+  const denied = requireMember(member);
+  if (denied) return denied;
+  if (member.role !== "owner") return json({ error: "إعدادات المتجر متاحة للمالك فقط." }, 403);
   const settings = await env.DB.prepare(
     "SELECT scan_mode, result_detail, history_enabled, remember_scans FROM store_customer_settings WHERE store_id = ?"
-  ).bind(store.id).first();
+  ).bind(member.id).first();
   return json({ ok: true, settings: settings || defaultSettings });
 }
 
 async function updateCustomerSettings(request, env) {
-  const store = await authenticateStore(request, env);
-  if (!store) return json({ error: "رابط الإدارة غير صالح." }, 401);
+  const member = await authenticateStore(request, env);
+  const denied = requireMember(member);
+  if (denied) return denied;
+  if (member.role !== "owner") return json({ error: "إعدادات المتجر متاحة للمالك فقط." }, 403);
   const body = await readJson(request);
   const scanMode = body?.scan_mode;
   const resultDetail = body?.result_detail;
@@ -108,8 +141,59 @@ async function updateCustomerSettings(request, env) {
   }
   await env.DB.prepare(
     "INSERT INTO store_customer_settings (store_id, scan_mode, result_detail, history_enabled, remember_scans, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(store_id) DO UPDATE SET scan_mode = excluded.scan_mode, result_detail = excluded.result_detail, history_enabled = excluded.history_enabled, remember_scans = excluded.remember_scans, updated_at = CURRENT_TIMESTAMP"
-  ).bind(store.id, scanMode, body.history_enabled === true ? 1 : 0,
+  ).bind(member.id, scanMode, resultDetail, body.history_enabled === true ? 1 : 0,
     body.remember_scans === true ? 1 : 0).run();
+  await writeAudit(env, member.id, member.member_id, "customer_settings_updated");
+  return json({ ok: true });
+}
+
+async function listManagers(request, env) {
+  const member = await authenticateStore(request, env);
+  const denied = requireMember(member);
+  if (denied) return denied;
+  if (member.role !== "owner") return json({ error: "هذه الصفحة للمالك فقط." }, 403);
+  const result = await env.DB.prepare(
+    "SELECT id, can_manage_products, can_edit_prices, created_at FROM store_members WHERE store_id = ? AND role = 'manager' AND active = 1 ORDER BY id DESC"
+  ).bind(member.id).all();
+  return json({ ok: true, managers: result.results || [] });
+}
+
+async function createManager(request, env) {
+  const owner = await authenticateStore(request, env);
+  const denied = requireMember(owner);
+  if (denied) return denied;
+  if (owner.role !== "owner") return json({ error: "المالك وحده يستطيع إنشاء مديرين." }, 403);
+  const body = await readJson(request);
+  const canManageProducts = body?.can_manage_products === true;
+  const canEditPrices = body?.can_edit_prices === true;
+  if (!canManageProducts && canEditPrices) return json({ error: "صلاحيات غير متناسقة." }, 400);
+  if (!canManageProducts) return json({ error: "اختر صلاحية واحدة على الأقل للمدير." }, 400);
+  const token = randomHex(32);
+  try {
+    const result = await env.DB.prepare(
+      "INSERT INTO store_members (store_id, role, token_hash, can_manage_products, can_edit_prices) VALUES (?, 'manager', ?, ?, ?)"
+    ).bind(owner.id, await hashToken(token), 1, canEditPrices ? 1 : 0).run();
+    await writeAudit(env, owner.id, owner.member_id, "manager_created", { manager_id: result.meta.last_row_id });
+    return json({
+      ok: true,
+      manager: { id: result.meta.last_row_id, can_manage_products: true, can_edit_prices: canEditPrices },
+      management_url: new URL("/manage.html#" + token, request.url).toString()
+    }, 201);
+  } catch {
+    return json({ error: "تعذر إنشاء المدير." }, 503);
+  }
+}
+
+async function revokeManager(request, env, managerId) {
+  const owner = await authenticateStore(request, env);
+  const denied = requireMember(owner);
+  if (denied) return denied;
+  if (owner.role !== "owner") return json({ error: "المالك وحده يستطيع إلغاء المديرين." }, 403);
+  const result = await env.DB.prepare(
+    "UPDATE store_members SET active = 0, revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND store_id = ? AND role = 'manager' AND active = 1"
+  ).bind(managerId, owner.id).run();
+  if (!result.meta.changes) return json({ error: "المدير غير موجود أو سبق إلغاء صلاحيته." }, 404);
+  await writeAudit(env, owner.id, owner.member_id, "manager_revoked", { manager_id: Number(managerId) });
   return json({ ok: true });
 }
 
@@ -137,20 +221,19 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === "/api/health") return json({ ok: true, app: "bikam" });
-
     if (path === "/api/stores" && request.method === "POST") return createStore(env, request);
     if (path === "/api/admin/products" && request.method === "POST") return saveProduct(request, env);
     if (path === "/api/admin/products" && request.method === "GET") return listAdminProducts(request, env);
     if (path === "/api/admin/customer-settings" && request.method === "GET") return getAdminSettings(request, env);
     if (path === "/api/admin/customer-settings" && request.method === "PUT") return updateCustomerSettings(request, env);
-
+    if (path === "/api/admin/managers" && request.method === "GET") return listManagers(request, env);
+    if (path === "/api/admin/managers" && request.method === "POST") return createManager(request, env);
+    const revokeMatch = path.match(/^\/api\/admin\/managers\/(\d+)$/);
+    if (revokeMatch && request.method === "DELETE") return revokeManager(request, env, revokeMatch[1]);
     const settingsMatch = path.match(/^\/api\/stores\/([a-z0-9-]+)\/customer-settings$/);
     if (settingsMatch && request.method === "GET") return getCustomerSettings(settingsMatch[1], env);
-
     const priceMatch = path.match(/^\/api\/stores\/([a-z0-9-]+)\/products\/([^/]+)$/);
-    if (priceMatch && request.method === "GET") {
-      return lookupPrice(priceMatch[1], decodeURIComponent(priceMatch[2]), env);
-    }
+    if (priceMatch && request.method === "GET") return lookupPrice(priceMatch[1], decodeURIComponent(priceMatch[2]), env);
     if (path.startsWith("/api/")) return json({ error: "المسار غير موجود." }, 404);
     return env.ASSETS.fetch(request);
   }
