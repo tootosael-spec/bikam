@@ -7,6 +7,7 @@
   <title>إنشاء متجر · بكم؟</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
 </head>
 <body>
   <main class="shell">
@@ -14,22 +15,26 @@
     <section class="hero compact">
       <div class="eyebrow">ابدأ خلال لحظات</div>
       <h1>أنشئ متجرك<br><span>في بكم؟</span></h1>
-      <p>سننشئ لك صفحة زبائن ورابط إدارة سرياً خاصاً بمتجرك.</p>
+      <p>سننشئ لك صفحة زبائن وQR دخول سرياً خاصاً بالمالك.</p>
     </section>
     <section class="panel">
       <h2>إنشاء متجر جديد</h2>
-      <p>لا نحتاج اسمك أو بيانات شخصية. بعد الإنشاء احتفظ برابط الإدارة في مكان آمن.</p>
+      <p>لا نحتاج اسمك أو بيانات شخصية. بعد الإنشاء احفظ رموز QR في مكان آمن.</p>
       <button id="create-store" type="button">إنشاء متجري</button>
       <p id="message" class="message" aria-live="polite"></p>
       <div id="created" hidden>
-        <div class="notice">تم إنشاء المتجر. احفظ الرابطين الآن.</div>
-        <label class="link-label">رابط الزبائن</label>
+        <div class="notice">تم إنشاء المتجر. احفظ رموز QR الآن.</div>
+        <h3>QR الزبائن</h3>
+        <p>ضع هذا الرمز على باب المتجر ليصل الزبائن إلى صفحة الأسعار.</p>
+        <div style="display:grid;place-items:center;background:#fff;border-radius:16px;padding:14px;max-width:230px;margin:12px auto"><canvas id="customer-qr"></canvas></div>
         <a id="customer-link" class="created-link" href="#"></a>
         <button class="secondary" data-copy="customer" type="button">نسخ رابط الزبائن</button>
-        <label class="link-label">رابط الإدارة السري</label>
+        <h3 style="margin-top:24px">QR المالك للإدارة</h3>
+        <p>هذا الرمز يمنح صاحبه التحكم الكامل بالمتجر. لا ترسله للمدير أو الزبائن.</p>
+        <div style="display:grid;place-items:center;background:#fff;border-radius:16px;padding:14px;max-width:230px;margin:12px auto"><canvas id="owner-qr"></canvas></div>
         <a id="manage-link" class="created-link" href="#"></a>
-        <button class="secondary" data-copy="manage" type="button">نسخ رابط الإدارة السري</button>
-        <p class="message error">تحذير: أي شخص يحصل على رابط الإدارة يستطيع تعديل أسعار متجرك. لا تشاركه مع الزبائن.</p>
+        <button class="secondary" data-copy="manage" type="button">نسخ رابط دخول المالك</button>
+        <p class="message error">احتفظ بـQR المالك سرياً. يمكنك لاحقاً إنشاء QR منفصل لكل مدير وإلغاء دخوله متى شئت.</p>
       </div>
     </section>
     <footer>بكم؟ · متجر مستقل وأسعار مستقلة</footer>
@@ -49,7 +54,11 @@
         const customer=document.querySelector("#customer-link");
         const manage=document.querySelector("#manage-link");
         customer.href=customerUrl;customer.textContent=customerUrl;
-        manage.href=managementUrl;manage.textContent="فتح لوحة إدارة المتجر";
+        manage.href=managementUrl;manage.textContent="فتح لوحة إدارة المالك";
+        if(window.QRCode){
+          QRCode.toCanvas(document.querySelector("#customer-qr"),customerUrl,{width:200,margin:1});
+          QRCode.toCanvas(document.querySelector("#owner-qr"),managementUrl,{width:200,margin:1});
+        }else{message.textContent="تعذر تحميل مولّد QR. تأكد من اتصال الإنترنت ثم أعد فتح الصفحة.";}
         created.hidden=false;button.hidden=true;
       }catch(error){message.textContent=error.message;button.disabled=false;button.textContent="إعادة المحاولة";}
     });
