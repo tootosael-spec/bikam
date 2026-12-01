@@ -25,3 +25,19 @@ CREATE TABLE IF NOT EXISTS store_products (
 );
 
 CREATE INDEX IF NOT EXISTS idx_store_products_barcode ON store_products(barcode);
+
+-- Per-store customer experience controls. Defaults keep the first release simple
+-- and privacy-preserving; these values are configuration, not customer tracking.
+CREATE TABLE IF NOT EXISTS store_customer_settings (
+  store_id INTEGER PRIMARY KEY,
+  scan_mode TEXT NOT NULL DEFAULT 'single'
+    CHECK (scan_mode IN ('single', 'continuous')),
+  result_detail TEXT NOT NULL DEFAULT 'price_only'
+    CHECK (result_detail IN ('price_only', 'product_name_and_price')),
+  history_enabled INTEGER NOT NULL DEFAULT 0
+    CHECK (history_enabled IN (0,1)),
+  remember_scans INTEGER NOT NULL DEFAULT 0
+    CHECK (remember_scans IN (0,1)),
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (store_id) REFERENCES stores(id) ON DELETE CASCADE
+);
