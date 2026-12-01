@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>إنشاء متجر · بكم؟</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar"><a class="brand" href="/">بكم؟</a><span class="tag">متجر جديد</span></header>
+    <section class="hero compact">
+      <div class="eyebrow">ابدأ خلال لحظات</div>
+      <h1>أنشئ متجرك<br><span>في بكم؟</span></h1>
+      <p>سننشئ لك صفحة زبائن ورابط إدارة سرياً خاصاً بمتجرك.</p>
+    </section>
+    <section class="panel">
+      <h2>إنشاء متجر جديد</h2>
+      <p>لا نحتاج اسمك أو بيانات شخصية. بعد الإنشاء احتفظ برابط الإدارة في مكان آمن.</p>
+      <button id="create-store" type="button">إنشاء متجري</button>
+      <p id="message" class="message" aria-live="polite"></p>
+      <div id="created" hidden>
+        <div class="notice">تم إنشاء المتجر. احفظ الرابطين الآن.</div>
+        <label class="link-label">رابط الزبائن</label>
+        <a id="customer-link" class="created-link" href="#"></a>
+        <button class="secondary" data-copy="customer" type="button">نسخ رابط الزبائن</button>
+        <label class="link-label">رابط الإدارة السري</label>
+        <a id="manage-link" class="created-link" href="#"></a>
+        <button class="secondary" data-copy="manage" type="button">نسخ رابط الإدارة السري</button>
+        <p class="message error">تحذير: أي شخص يحصل على رابط الإدارة يستطيع تعديل أسعار متجرك. لا تشاركه مع الزبائن.</p>
+      </div>
+    </section>
+    <footer>بكم؟ · متجر مستقل وأسعار مستقلة</footer>
+  </main>
+  <script>
+    const button=document.querySelector("#create-store");
+    const message=document.querySelector("#message");
+    const created=document.querySelector("#created");
+    let customerUrl="", managementUrl="";
+    button.addEventListener("click",async()=>{
+      button.disabled=true;button.textContent="جارٍ إنشاء المتجر…";message.textContent="";
+      try{
+        const response=await fetch("/api/stores",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:true})});
+        const data=await response.json();
+        if(!response.ok)throw new Error(data.error||"تعذر إنشاء المتجر");
+        customerUrl=data.customer_url;managementUrl=data.management_url;
+        const customer=document.querySelector("#customer-link");
+        const manage=document.querySelector("#manage-link");
+        customer.href=customerUrl;customer.textContent=customerUrl;
+        manage.href=managementUrl;manage.textContent="فتح لوحة إدارة المتجر";
+        created.hidden=false;button.hidden=true;
+      }catch(error){message.textContent=error.message;button.disabled=false;button.textContent="إعادة المحاولة";}
+    });
+    document.querySelectorAll("[data-copy]").forEach(button=>{
+      button.addEventListener("click",async()=>{
+        const value=button.dataset.copy==="customer"?customerUrl:managementUrl;
+        try{await navigator.clipboard.writeText(value);button.textContent="تم النسخ";}
+        catch{message.textContent="تعذر النسخ تلقائياً؛ اضغط مطولاً على الرابط لنسخه.";}
+      });
+    });
+  </script>
+</body>
+</html>
