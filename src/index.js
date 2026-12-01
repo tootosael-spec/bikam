@@ -277,8 +277,8 @@ async function renewSuperAdminStore(request, env, storeId) {
   if (!(await authenticateSuperAdmin(request, env))) return json({ error: "انتهت جلسة الإدارة. سجل الدخول مجدداً." }, 401);
   const result = await env.DB.prepare(
     "UPDATE stores SET subscription_expires_at = datetime(" +
-    "CASE WHEN datetime(subscription_expires_at) > CURRENT_TIMESTAMP THEN subscription_expires_at " +
-    "ELSE CURRENT_TIMESTAMP END, '+365 days'), manually_suspended = 0 WHERE id = ?"
+    "CASE WHEN datetime(subscription_expires_at) > datetime(trial_ends_at) AND datetime(subscription_expires_at) > CURRENT_TIMESTAMP THEN subscription_expires_at " +
+    "WHEN datetime(trial_ends_at) > CURRENT_TIMESTAMP THEN trial_ends_at ELSE CURRENT_TIMESTAMP END, '+365 days'), manually_suspended = 0 WHERE id = ?"
   ).bind(storeId).run();
   if (!result.meta.changes) return json({ error: "المتجر غير موجود." }, 404);
   return json({ ok: true });
