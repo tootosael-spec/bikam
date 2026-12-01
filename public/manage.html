@@ -191,7 +191,7 @@
         document.querySelector("#store-slug").textContent=p.slug;
         const date=value=>value?new Date(value.replace(" ","T")+"Z").toLocaleDateString("ar-SA"):"—";
         document.querySelector("#store-created").textContent=date(p.created_at);
-        document.querySelector("#store-due").textContent=date(p.subscription_expires_at&&new Date(p.subscription_expires_at.replace(" ","T")+"Z")>new Date()?p.subscription_expires_at:p.billing_due_at);
+        document.querySelector("#store-due").textContent=date(p.subscription_expires_at||p.billing_due_at);
         document.querySelector("#store-role-title").textContent=p.role==="owner"?"لوحة المالك":"لوحة مدير الإدخالات";
         if(p.role==="owner"){
           const customerUrl=location.origin+"/?store="+encodeURIComponent(p.slug);
