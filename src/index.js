@@ -65,7 +65,7 @@ async function authenticateStore(request, env) {
 
 function requireMember(member, permission = null) {
   if (!member) return json({ error: "رابط الدخول غير صالح أو تم إلغاء صلاحيته." }, 401);
-  if (!member.subscription_active) return json({ error: "انتهت فترة التجربة أو الاشتراك. بيانات المتجر مجمّدة مؤقتاً حتى التجديد." }, 402);
+  if (!member.subscription_active) return json({ error: "انتهت السنة الأولى أو الاشتراك السنوي. بيانات المتجر محفوظة ومجمّدة مؤقتاً حتى التجديد." }, 402);
   if (member.role === "owner") return null;
   if (permission && !member[permission]) return json({ error: "ليست لديك صلاحية تنفيذ هذه العملية." }, 403);
   return null;
@@ -218,7 +218,7 @@ async function getCustomerSettings(slug, env) {
   ).bind(slug).first();
   if (!store) return json({ error: "المتجر غير موجود." }, 404);
   if (store.manually_suspended || !(await storeHasAccess(env, store.id))) {
-    return json({ error: "انتهت فترة التجربة أو الاشتراك. المتجر موقوف مؤقتاً حتى تجديد الاشتراك." }, 402);
+    return json({ error: "انتهت السنة الأولى أو الاشتراك السنوي. المتجر موقوف مؤقتاً حتى التجديد." }, 402);
   }
   const settings = await env.DB.prepare(
     "SELECT scan_mode, result_detail, history_enabled, remember_scans FROM store_customer_settings WHERE store_id = ?"
@@ -246,7 +246,7 @@ async function lookupPrice(slug, barcode, env) {
   if (row) return json({ found: true, price: row.sale_price, name: row.name });
   const exists = await env.DB.prepare("SELECT id FROM stores WHERE slug = ?").bind(slug).first();
   if (exists && !(await storeHasAccess(env, exists.id))) {
-    return json({ error: "المتجر موقوف مؤقتاً لانتهاء التجربة أو الاشتراك." }, 402);
+    return json({ error: "المتجر موقوف مؤقتاً لانتهاء السنة أو الاشتراك." }, 402);
   }
   return json({ found: false });
 }
