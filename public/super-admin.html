@@ -52,6 +52,15 @@
         <div class="stat"><b>120 ر.س</b><small>الاشتراك السنوي · 365 يوماً</small></div>
       </div>
       <div class="notice">التجربة المجانية 14 يوماً من إنشاء المتجر. بعد انتهائها دون اشتراك، يتوقف الوصول إلى بيانات هذا المتجر فقط. عند تأكيد استلام 120 ريالاً، فعّل سنة جديدة.</div>
+      <section class="store-card" style="margin-top:16px">
+        <h3 style="margin:0 0 8px">رقم واتساب دعم التطبيق</h3>
+        <p class="muted">هذا الرقم سيظهر لجميع التجار في صفحة إدارة المتجر. أدخل الرقم مع مفتاح الدولة، مثال: 9665xxxxxxxx.</p>
+        <form id="support-form" class="form">
+          <label>رقم واتساب<input id="support-whatsapp" type="tel" inputmode="tel" placeholder="9665xxxxxxxx" autocomplete="tel"></label>
+          <button type="submit">حفظ رقم التواصل</button>
+        </form>
+        <p id="support-message" class="message" aria-live="polite"></p>
+      </section>
       <div class="admin-toolbar"><input id="search" placeholder="ابحث برقم المتجر أو رابطه…" autocomplete="off"><button id="refresh" type="button" class="secondary" style="margin:0">تحديث</button></div>
       <div id="stores-list" class="products-list">جارٍ تحميل المتاجر…</div>
       <p id="dashboard-message" class="message" aria-live="polite"></p>
@@ -132,13 +141,28 @@
         actions.append(renew,toggle);card.append(head,meta,actions);list.append(card);
       });
     }
+    async function loadSupportContact(){
+      try{
+        const response=await request("/api/support-contact");
+        document.querySelector("#support-whatsapp").value=response.whatsapp||"";
+      }catch(err){say(document.querySelector("#support-message"),err.message,true);}
+    }
+    document.querySelector("#support-form").addEventListener("submit",async e=>{
+      e.preventDefault();
+      try{
+        const number=document.querySelector("#support-whatsapp").value.trim();
+        const data=await request("/api/super/support-contact",{method:"PUT",body:JSON.stringify({whatsapp:number})});
+        document.querySelector("#support-whatsapp").value=data.whatsapp||"";
+        say(document.querySelector("#support-message"),data.whatsapp?"تم حفظ رقم واتساب الدعم.":"تم مسح رقم التواصل.");
+      }catch(err){say(document.querySelector("#support-message"),err.message,true);}
+    });
     async function loadStores(){
       try{
         const data=await request("/api/super/stores");stores=data.stores||[];
         document.querySelector("#total-count").textContent=stores.length;
         document.querySelector("#active-count").textContent=stores.filter(s=>["trial","paid"].includes(s.subscription_status)).length;
         document.querySelector("#expired-count").textContent=stores.filter(s=>["expired","suspended"].includes(s.subscription_status)).length;
-        renderStores();say(dashboardMessage,"تم تحديث بيانات المتاجر.");
+        renderStores();say(dashboardMessage,"تم تحديث بيانات المتاجر.");await loadSupportContact();
       }catch(err){
         if(err.message.includes("جلسة")){sessionStorage.removeItem("bikam_super_token");adminToken="";dashboard.hidden=true;loginPanel.hidden=false;}
         say(dashboardMessage,err.message,true);
