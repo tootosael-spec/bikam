@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS stores (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  trial_ends_at TEXT NOT NULL DEFAULT (datetime('now', '+14 days')),
+  trial_ends_at TEXT NOT NULL DEFAULT (datetime('now', '+365 days')),
   subscription_expires_at TEXT,
   manually_suspended INTEGER NOT NULL DEFAULT 0 CHECK (manually_suspended IN (0,1))
 );
