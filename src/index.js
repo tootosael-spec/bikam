@@ -88,12 +88,12 @@ async function saveProduct(request, env) {
 
   try {
     await env.DB.prepare(
-      "INSERT INTO products (barcode, name) VALUES (?, ?) ON CONFLICT(barcode) DO UPDATE SET name = excluded.name"
+      "INSERT INTO products (barcode, name) VALUES (?, ?) ON CONFLICT(barcode) DO NOTHING"
     ).bind(barcode, name).run();
 
     await env.DB.prepare(
-      "INSERT INTO store_products (store_id, barcode, sale_price, active) VALUES (?, ?, ?, 1) ON CONFLICT(store_id, barcode) DO UPDATE SET sale_price = excluded.sale_price, active = 1, updated_at = CURRENT_TIMESTAMP"
-    ).bind(store.id, barcode, price).run();
+      "INSERT INTO store_products (store_id, barcode, product_name, sale_price, active) VALUES (?, ?, ?, ?, 1) ON CONFLICT(store_id, barcode) DO UPDATE SET product_name = excluded.product_name, sale_price = excluded.sale_price, active = 1, updated_at = CURRENT_TIMESTAMP"
+    ).bind(store.id, barcode, name, price).run();
 
     return json({ ok: true });
   } catch {
@@ -148,7 +148,7 @@ async function lookupPrice(slug, barcode, env) {
   }
 
   const row = await env.DB.prepare(
-    "SELECT sp.sale_price, p.name FROM stores s JOIN store_products sp ON sp.store_id = s.id JOIN products p ON p.barcode = sp.barcode WHERE s.slug = ? AND sp.barcode = ? AND sp.active = 1"
+    "SELECT sp.sale_price, sp.product_name AS name FROM stores s JOIN store_products sp ON sp.store_id = s.id WHERE s.slug = ? AND sp.barcode = ? AND sp.active = 1"
   ).bind(slug, barcode).first();
 
   if (!row) return json({ found: false });
