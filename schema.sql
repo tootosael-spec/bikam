@@ -3,7 +3,10 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS stores (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  trial_ends_at TEXT NOT NULL DEFAULT (datetime('now', '+14 days')),
+  subscription_expires_at TEXT,
+  manually_suspended INTEGER NOT NULL DEFAULT 0 CHECK (manually_suspended IN (0,1))
 );
 
 CREATE TABLE IF NOT EXISTS store_members (
@@ -62,3 +65,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
   FOREIGN KEY (member_id) REFERENCES store_members(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_log_store_created ON audit_log(store_id, created_at DESC);
+
+
+CREATE TABLE IF NOT EXISTS super_admin_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_super_admin_sessions_expiry ON super_admin_sessions(expires_at);
