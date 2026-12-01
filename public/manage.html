@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>إدارة المتجر · بكم؟</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar"><a class="brand" href="/">بكم؟</a><span class="tag">إدارة المتجر</span></header>
+    <section class="hero compact">
+      <div class="eyebrow">لوحة صاحب المتجر</div>
+      <h1>إدارة <span>الأسعار</span></h1>
+      <p>أضف المنتج بالباركود واسمه وسعر بيعه. هذه الصفحة خاصة، فلا تشارك رابطها مع الزبائن.</p>
+    </section>
+    <section class="panel">
+      <h2>إضافة أو تعديل منتج</h2>
+      <form id="product-form" class="form">
+        <label>الباركود<input name="barcode" inputmode="numeric" autocomplete="off" required maxlength="80" placeholder="امسح أو اكتب الباركود"></label>
+        <label>اسم المنتج<input name="name" required maxlength="160" placeholder="اسم المنتج"></label>
+        <label>سعر البيع<input name="price" type="number" min="0" step="0.01" required placeholder="0.00"></label>
+        <button type="submit">حفظ المنتج</button>
+      </form>
+      <p id="product-message" class="message" aria-live="polite"></p>
+    </section>
+    <section class="panel section-gap">
+      <h2>سلوك الزبون</h2>
+      <p>يمكنك تغيير تجربة الزبون لهذا المتجر فقط.</p>
+      <form id="settings-form" class="form">
+        <label>طريقة المسح<select name="scan_mode"><option value="single">منتج واحد في كل مرة</option><option value="continuous">مسح متتابع</option></select></label>
+        <label>النتيجة للزبون<select name="result_detail"><option value="price_only">السعر فقط</option><option value="product_name_and_price">اسم المنتج والسعر</option></select></label>
+        <label class="check"><input type="checkbox" name="history_enabled"> إظهار سجل الفحص على الجهاز</label>
+        <label class="check"><input type="checkbox" name="remember_scans"> حفظ عمليات الفحص محلياً على جهاز الزبون</label>
+        <button type="submit">حفظ إعدادات الزبائن</button>
+      </form>
+      <p id="settings-message" class="message" aria-live="polite"></p>
+    </section>
+    <section class="panel section-gap">
+      <h2>منتجات متجرك</h2>
+      <div id="products-list" class="products-list">جارٍ تحميل المنتجات…</div>
+    </section>
+    <footer>احتفظ برابط الإدارة سرياً · بكم؟</footer>
+  </main>
+  <script>
+    const token = location.hash.slice(1);
+    const headers = { "Authorization": "Bearer " + token, "Content-Type": "application/json" };
+    const productMessage = document.querySelector("#product-message");
+    const settingsMessage = document.querySelector("#settings-message");
+    const productsList = document.querySelector("#products-list");
+    const form = document.querySelector("#product-form");
+    const settingsForm = document.querySelector("#settings-form");
+
+    const show = (el, msg, bad=false) => { el.textContent=msg; el.classList.toggle("error",bad); };
+    async function api(path, options={}) {
+      const response = await fetch(path, { ...options, headers: { ...headers, ...(options.headers||{}) } });
+      const data = await response.json().catch(()=>({error:"تعذر قراءة الاستجابة"}));
+      if (!response.ok) throw new Error(data.error || "حدث خطأ");
+      return data;
+    }
+    async function loadProducts() {
+      try {
+        const data = await api("/api/admin/products");
+        productsList.replaceChildren();
+        if (!data.products.length) { productsList.textContent="لم تضف منتجات بعد."; return; }
+        data.products.forEach(p => {
+          const item=document.createElement("div"); item.className="product-row";
+          const details=document.createElement("div");
+          const name=document.createElement("strong"); name.textContent=p.name;
+          const code=document.createElement("small"); code.textContent=p.barcode;
+          const price=document.createElement("b"); price.textContent=Number(p.price).toFixed(2)+" ر.س";
+          details.append(name,code); item.append(details,price); productsList.append(item);
+        });
+      } catch(e) { productsList.textContent=e.message; }
+    }
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const f=new FormData(form);
+      try {
+        await api("/api/admin/products",{method:"POST",body:JSON.stringify({
+          barcode:f.get("barcode"),name:f.get("name"),price:f.get("price")
+        })});
+        show(productMessage,"تم حفظ المنتج.");
+        form.reset(); loadProducts();
+      } catch(err) { show(productMessage,err.message,true); }
+    });
+    async function loadSettings() {
+      try {
+        const data=await api("/api/admin/customer-settings");
+        const s=data.settings;
+        settingsForm.elements.scan_mode.value=s.scan_mode;
+        settingsForm.elements.result_detail.value=s.result_detail;
+        settingsForm.elements.history_enabled.checked=!!s.history_enabled;
+        settingsForm.elements.remember_scans.checked=!!s.remember_scans;
+      } catch(e) { show(settingsMessage,e.message,true); }
+    }
+    settingsForm.addEventListener("submit",async e=>{
+      e.preventDefault();
+      const f=new FormData(settingsForm);
+      try {
+        await api("/api/admin/customer-settings",{method:"PUT",body:JSON.stringify({
+          scan_mode:f.get("scan_mode"),result_detail:f.get("result_detail"),
+          history_enabled:settingsForm.elements.history_enabled.checked,
+          remember_scans:settingsForm.elements.remember_scans.checked
+        })});
+        show(settingsMessage,"تم حفظ إعدادات الزبائن.");
+      } catch(err) { show(settingsMessage,err.message,true); }
+    });
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      document.querySelectorAll("form").forEach(f=>f.hidden=true);
+      productsList.textContent="رابط الإدارة غير مكتمل. افتح الرابط السري الذي استلمته عند إنشاء المتجر.";
+      show(productMessage,"لا يوجد مفتاح إدارة صالح.",true);
+    } else { loadProducts(); loadSettings(); }
+  </script>
+</body>
+</html>
