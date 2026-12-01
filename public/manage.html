@@ -7,14 +7,23 @@
   <title>إدارة المتجر · بكم؟</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
 </head>
 <body>
   <main class="shell">
     <header class="topbar"><a class="brand" href="/">بكم؟</a><span class="tag">إدارة المتجر</span></header>
     <section class="hero compact">
-      <div class="eyebrow">لوحة صاحب المتجر</div>
+      <div class="eyebrow" id="role-label">دخول آمن عبر QR</div>
       <h1>إدارة <span>الأسعار</span></h1>
-      <p>أضف المنتج بالباركود واسمه وسعر بيعه. هذه الصفحة خاصة، فلا تشارك رابطها مع الزبائن.</p>
+      <p>هذا رابط دخولك الخاص. لا تشاركه مع أي شخص.</p>
+    </section>
+    <section class="panel">
+      <h2>QR دخولك الخاص</h2>
+      <p>احتفظ بهذه الصفحة أو احفظ صورة QR للعودة إلى لوحة المتجر بسهولة.</p>
+      <div style="display:grid;place-items:center;background:#fff;border-radius:16px;padding:14px;max-width:230px;margin:12px auto">
+        <canvas id="my-qr" aria-label="رمز دخول الإدارة"></canvas>
+      </div>
+      <button id="save-my-qr" class="secondary" type="button">حفظ QR الدخول</button>
     </section>
     <section class="panel">
       <h2>إضافة أو تعديل منتج</h2>
@@ -26,7 +35,7 @@
       </form>
       <p id="product-message" class="message" aria-live="polite"></p>
     </section>
-    <section class="panel section-gap">
+    <section id="owner-settings" class="panel section-gap" hidden>
       <h2>سلوك الزبون</h2>
       <p>يمكنك تغيير تجربة الزبون لهذا المتجر فقط.</p>
       <form id="settings-form" class="form">
@@ -38,11 +47,32 @@
       </form>
       <p id="settings-message" class="message" aria-live="polite"></p>
     </section>
+    <section id="managers-panel" class="panel section-gap" hidden>
+      <h2>إدارة المفوّضين</h2>
+      <p>أنشئ لكل مدير QR ورابط دخول مستقلين. يمكنك إلغاء دخوله في أي وقت.</p>
+      <form id="manager-form" class="form">
+        <label class="check"><input type="checkbox" name="can_manage_products" checked> السماح بإضافة المنتجات</label>
+        <label class="check"><input type="checkbox" name="can_edit_prices"> السماح بتعديل أسعار المنتجات الموجودة</label>
+        <button type="submit">إنشاء مدير وإصدار QR</button>
+      </form>
+      <p id="manager-message" class="message" aria-live="polite"></p>
+      <div id="new-manager" hidden class="notice" style="margin-top:12px">
+        <strong>تم إنشاء دخول المدير. أرسل له هذا QR فقط.</strong>
+        <div style="display:grid;place-items:center;background:#fff;border-radius:14px;padding:12px;max-width:220px;margin:12px auto">
+          <canvas id="manager-qr"></canvas>
+        </div>
+        <a id="manager-link" class="created-link" href="#"></a>
+        <button id="copy-manager" class="secondary" type="button">نسخ رابط المدير</button>
+        <p class="message error">لا ترسل QR المالك إلى المدير. هذا QR خاص بالمدير فقط.</p>
+      </div>
+      <h3 style="margin-top:22px">المديرون النشطون</h3>
+      <div id="managers-list" class="products-list">جارٍ التحميل…</div>
+    </section>
     <section class="panel section-gap">
       <h2>منتجات متجرك</h2>
       <div id="products-list" class="products-list">جارٍ تحميل المنتجات…</div>
     </section>
-    <footer>احتفظ برابط الإدارة سرياً · بكم؟</footer>
+    <footer>صلاحيات مستقلة لكل مستخدم · بكم؟</footer>
   </main>
   <script>
     const token = location.hash.slice(1);
@@ -52,7 +82,7 @@
     const productsList = document.querySelector("#products-list");
     const form = document.querySelector("#product-form");
     const settingsForm = document.querySelector("#settings-form");
-
+    let newManagerUrl = "";
     const show = (el, msg, bad=false) => { el.textContent=msg; el.classList.toggle("error",bad); };
     async function api(path, options={}) {
       const response = await fetch(path, { ...options, headers: { ...headers, ...(options.headers||{}) } });
@@ -60,6 +90,16 @@
       if (!response.ok) throw new Error(data.error || "حدث خطأ");
       return data;
     }
+    function drawQr(canvas, value) {
+      if (window.QRCode) QRCode.toCanvas(canvas, value, {width:190, margin:1, errorCorrectionLevel:"M"}, err => {
+        if(err) console.error(err);
+      });
+    }
+    drawQr(document.querySelector("#my-qr"), location.href);
+    document.querySelector("#save-my-qr").addEventListener("click",()=>{
+      const canvas=document.querySelector("#my-qr");
+      const a=document.createElement("a");a.download="bikam-my-access-qr.png";a.href=canvas.toDataURL("image/png");a.click();
+    });
     async function loadProducts() {
       try {
         const data = await api("/api/admin/products");
@@ -108,11 +148,63 @@
         show(settingsMessage,"تم حفظ إعدادات الزبائن.");
       } catch(err) { show(settingsMessage,err.message,true); }
     });
+    async function loadManagers() {
+      const data=await api("/api/admin/managers");
+      const list=document.querySelector("#managers-list");list.replaceChildren();
+      if(!data.managers.length){list.textContent="لا يوجد مديرون مفوضون حالياً.";return;}
+      data.managers.forEach(m=>{
+        const row=document.createElement("div");row.className="product-row";
+        const info=document.createElement("div");
+        const title=document.createElement("strong");title.textContent="مدير #"+m.id;
+        const detail=document.createElement("small");detail.textContent="إضافة منتجات: نعم · تعديل الأسعار: "+(m.can_edit_prices?"نعم":"لا");
+        info.append(title,detail);
+        const revoke=document.createElement("button");revoke.type="button";revoke.className="secondary";revoke.textContent="إلغاء الدخول";
+        revoke.addEventListener("click",async()=>{
+          if(!confirm("إلغاء دخول هذا المدير فوراً؟"))return;
+          try{await api("/api/admin/managers/"+m.id,{method:"DELETE"});loadManagers();}
+          catch(e){show(document.querySelector("#manager-message"),e.message,true);}
+        });
+        row.append(info,revoke);list.append(row);
+      });
+    }
+    document.querySelector("#manager-form").addEventListener("submit",async e=>{
+      e.preventDefault();
+      const f=e.currentTarget;
+      try{
+        const data=await api("/api/admin/managers",{method:"POST",body:JSON.stringify({
+          can_manage_products:f.elements.can_manage_products.checked,
+          can_edit_prices:f.elements.can_edit_prices.checked
+        })});
+        newManagerUrl=data.management_url;
+        document.querySelector("#manager-link").href=newManagerUrl;
+        document.querySelector("#manager-link").textContent="فتح رابط دخول المدير";
+        document.querySelector("#new-manager").hidden=false;
+        drawQr(document.querySelector("#manager-qr"),newManagerUrl);
+        show(document.querySelector("#manager-message"),"أنشئ دخول المدير. احفظ QR أو أرسله له بأمان.");
+        loadManagers();
+      }catch(err){show(document.querySelector("#manager-message"),err.message,true);}
+    });
+    document.querySelector("#copy-manager").addEventListener("click",async()=>{
+      try{await navigator.clipboard.writeText(newManagerUrl);show(document.querySelector("#manager-message"),"تم نسخ رابط المدير.");}
+      catch{show(document.querySelector("#manager-message"),"تعذر النسخ؛ افتح الرابط واضغط مطولاً لنسخه.",true);}
+    });
     if (!/^[a-f0-9]{64}$/i.test(token)) {
       document.querySelectorAll("form").forEach(f=>f.hidden=true);
-      productsList.textContent="رابط الإدارة غير مكتمل. افتح الرابط السري الذي استلمته عند إنشاء المتجر.";
-      show(productMessage,"لا يوجد مفتاح إدارة صالح.",true);
-    } else { loadProducts(); loadSettings(); }
+      productsList.textContent="رابط الدخول غير مكتمل. افتح QR أو الرابط السري الذي استلمته.";
+      show(productMessage,"لا يوجد مفتاح دخول صالح.",true);
+    } else {
+      loadProducts();
+      api("/api/admin/managers").then(()=>{
+        document.querySelector("#role-label").textContent="دخول المالك";
+        document.querySelector("#owner-settings").hidden=false;
+        document.querySelector("#managers-panel").hidden=false;
+        loadSettings();loadManagers();
+      }).catch(()=>{
+        document.querySelector("#role-label").textContent="دخول مدير مفوّض";
+        document.querySelector("#owner-settings").hidden=true;
+        document.querySelector("#managers-panel").hidden=true;
+      });
+    }
   </script>
 </body>
 </html>
