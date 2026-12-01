@@ -30,7 +30,7 @@ async function createStore(env, request) {
   const slug = "s-" + randomHex(6);
   try {
     const result = await env.DB.prepare(
-      "INSERT INTO stores (slug, trial_ends_at) VALUES (?, datetime('now', '+14 days'))"
+      "INSERT INTO stores (slug, trial_ends_at) VALUES (?, datetime('now', '+365 days'))"
     ).bind(slug).run();
     const storeId = result.meta.last_row_id;
     await env.DB.prepare(
@@ -42,7 +42,7 @@ async function createStore(env, request) {
 
     return json({
       ok: true,
-      store: { slug, trial_days: 14, annual_price_sar: 120 },
+      store: { id: storeId, slug, first_year_days: 365, annual_price_sar: 120 },
       customer_url: new URL("/?store=" + slug, request.url).toString(),
       management_url: new URL("/manage.html#" + token, request.url).toString(),
       warning: "رابط وQR الإدارة سريان. احفظهما ولا تشاركهما مع الزبائن."
@@ -56,7 +56,7 @@ async function authenticateStore(request, env) {
   const match = (request.headers.get("Authorization") || "").match(/^Bearer ([a-f0-9]{64})$/i);
   if (!match) return null;
   return env.DB.prepare(
-    "SELECT m.id AS member_id, m.store_id AS id, s.slug, m.role, m.can_manage_products, m.can_edit_prices, " +
+    "SELECT m.id AS member_id, m.store_id AS id, s.slug, s.created_at, s.trial_ends_at AS billing_due_at, s.subscription_expires_at, m.role, m.can_manage_products, m.can_edit_prices, " +
     "CASE WHEN s.manually_suspended = 0 AND (datetime(s.trial_ends_at) > CURRENT_TIMESTAMP OR datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP) THEN 1 ELSE 0 END AS subscription_active " +
     "FROM store_members m JOIN stores s ON s.id = m.store_id " +
     "WHERE m.token_hash = ? AND m.active = 1"
@@ -69,6 +69,18 @@ function requireMember(member, permission = null) {
   if (member.role === "owner") return null;
   if (permission && !member[permission]) return json({ error: "ليست لديك صلاحية تنفيذ هذه العملية." }, 403);
   return null;
+}
+
+async function getAdminProfile(request, env) {
+  const member = await authenticateStore(request, env);
+  const denied = requireMember(member);
+  if (denied) return denied;
+  return json({ ok: true, profile: {
+    store_id: member.id, slug: member.slug, role: member.role,
+    created_at: member.created_at, billing_due_at: member.billing_due_at,
+    subscription_expires_at: member.subscription_expires_at,
+    annual_price_sar: 120, first_year_days: 365
+  }});
 }
 
 async function saveProduct(request, env) {
@@ -286,10 +298,10 @@ async function listSuperAdminStores(request, env) {
     "(SELECT COUNT(*) FROM store_products p WHERE p.store_id = s.id AND p.active = 1) AS products_count, " +
     "CASE WHEN s.manually_suspended = 1 THEN 'suspended' " +
     "WHEN datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP THEN 'paid' " +
-    "WHEN datetime(s.trial_ends_at) > CURRENT_TIMESTAMP THEN 'trial' ELSE 'expired' END AS subscription_status " +
+    "WHEN datetime(s.trial_ends_at) > CURRENT_TIMESTAMP THEN 'first_year' ELSE 'expired' END AS subscription_status " +
     "FROM stores s ORDER BY s.id DESC"
   ).all();
-  return json({ ok: true, stores: result.results || [], annual_price_sar: 120, trial_days: 14 });
+  return json({ ok: true, stores: result.results || [], annual_price_sar: 120, first_year_days: 365 });
 }
 
 async function renewSuperAdminStore(request, env, storeId) {
@@ -329,6 +341,7 @@ export default {
     if (superSuspendMatch && request.method === "POST") return suspendSuperAdminStore(request, env, superSuspendMatch[1], true);
     const superResumeMatch = path.match(/^\/api\/super\/stores\/(\d+)\/resume$/);
     if (superResumeMatch && request.method === "POST") return suspendSuperAdminStore(request, env, superResumeMatch[1], false);
+    if (path === "/api/admin/profile" && request.method === "GET") return getAdminProfile(request, env);
     if (path === "/api/admin/products" && request.method === "POST") return saveProduct(request, env);
     if (path === "/api/admin/products" && request.method === "GET") return listAdminProducts(request, env);
     if (path === "/api/admin/customer-settings" && request.method === "GET") return getAdminSettings(request, env);
