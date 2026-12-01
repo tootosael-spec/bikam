@@ -142,6 +142,28 @@ async function updateCustomerSettings(request, env) {
   return json({ ok: true });
 }
 
+
+async function listAdminProducts(request, env) {
+  const store = await authenticateStore(request, env);
+  if (!store) return json({ error: "رابط الإدارة غير صالح." }, 401);
+  const result = await env.DB.prepare(
+    "SELECT barcode, product_name AS name, sale_price AS price, active FROM store_products WHERE store_id = ? ORDER BY updated_at DESC"
+  ).bind(store.id).all();
+  return json({ ok: true, products: result.results || [] });
+}
+
+async function getAdminSettings(request, env) {
+  const store = await authenticateStore(request, env);
+  if (!store) return json({ error: "رابط الإدارة غير صالح." }, 401);
+  const settings = await env.DB.prepare(
+    "SELECT scan_mode, result_detail, history_enabled, remember_scans FROM store_customer_settings WHERE store_id = ?"
+  ).bind(store.id).first();
+  return json({ ok: true, settings: settings || {
+    scan_mode: "single", result_detail: "price_only",
+    history_enabled: 0, remember_scans: 0
+  }});
+}
+
 async function lookupPrice(slug, barcode, env) {
   if (!slug || slug.length > 80 || !barcode || barcode.length > 80) {
     return json({ error: "بيانات البحث غير صحيحة." }, 400);
