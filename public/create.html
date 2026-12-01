@@ -19,11 +19,11 @@
     </section>
     <section class="panel">
       <h2>إنشاء متجر جديد</h2>
-      <p>لا نحتاج اسمك أو بريدك الإلكتروني. يبدأ متجرك بتجربة مجانية لمدة 14 يوماً من تاريخ الإنشاء، ثم يكون الاشتراك سنوياً فقط بقيمة 120 ريالاً.</p>
+      <p>لا نحتاج اسمك أو بريدك الإلكتروني. يعمل متجرك لمدة سنة كاملة من تاريخ إنشائه دون دفع مقدّم. بعد مرور 365 يوماً تكون رسوم التجديد السنوي 120 ريالاً.</p>
       <button id="create-store" type="button">إنشاء متجري</button>
       <p id="message" class="message" aria-live="polite"></p>
       <div id="created" hidden>
-        <div class="notice">تم إنشاء المتجر. احفظ رموز QR الآن.</div>
+        <div class="notice">تم إنشاء متجرك بنجاح. يبدأ احتساب السنة من اليوم. احفظ رموز QR الآن.</div>
         <h3>QR الزبائن</h3>
         <p>ضع هذا الرمز على باب المتجر ليصل الزبائن إلى صفحة الأسعار.</p>
         <div style="display:grid;place-items:center;background:#fff;border-radius:16px;padding:14px;max-width:230px;margin:12px auto"><canvas id="customer-qr"></canvas></div>
@@ -51,6 +51,7 @@
         const data=await response.json();
         if(!response.ok)throw new Error(data.error||"تعذر إنشاء المتجر");
         customerUrl=data.customer_url;managementUrl=data.management_url;
+        const storeNumber=document.createElement("p");storeNumber.className="notice";storeNumber.textContent="رقم المتجر: #"+data.store.id+" · موعد التجديد بعد سنة من اليوم";created.prepend(storeNumber);
         const customer=document.querySelector("#customer-link");
         const manage=document.querySelector("#manage-link");
         customer.href=customerUrl;customer.textContent=customerUrl;
