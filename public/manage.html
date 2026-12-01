@@ -17,6 +17,16 @@
       <h1>إدارة <span>الأسعار</span></h1>
       <p>هذا رابط دخولك الخاص. لا تشاركه مع أي شخص.</p>
     </section>
+    <section class="panel store-identity" id="store-profile" hidden>
+      <div class="identity-top"><span class="eyebrow">بيانات المتجر</span><strong id="store-number">رقم المتجر: —</strong></div>
+      <h2 id="store-role-title">لوحة المالك</h2>
+      <p id="store-role-description">إدارة الأسعار والمنتجات وصلاحيات الفريق من مكان واحد.</p>
+      <div class="identity-grid">
+        <div><small>رابط المتجر</small><b id="store-slug">—</b></div>
+        <div><small>بداية الاستخدام</small><b id="store-created">—</b></div>
+        <div><small>موعد استحقاق 120 ريالاً</small><b id="store-due">—</b></div>
+      </div>
+    </section>
     <section class="panel">
       <h2>QR دخولك الخاص</h2>
       <p>احتفظ بهذه الصفحة أو احفظ صورة QR للعودة إلى لوحة المتجر بسهولة.</p>
@@ -29,6 +39,8 @@
       <h2>إضافة أو تعديل منتج</h2>
       <form id="product-form" class="form">
         <label>الباركود<input name="barcode" inputmode="numeric" autocomplete="off" required maxlength="80" placeholder="امسح أو اكتب الباركود"></label>
+        <button id="scan-product-barcode" class="secondary" type="button">مسح الباركود بالكاميرا</button>
+        <video id="admin-camera" playsinline muted hidden></video>
         <label>اسم المنتج<input name="name" required maxlength="160" placeholder="اسم المنتج"></label>
         <label>سعر البيع<input name="price" type="number" min="0" step="0.01" required placeholder="0.00"></label>
         <button type="submit">حفظ المنتج</button>
@@ -88,6 +100,42 @@
     const productsList = document.querySelector("#products-list");
     const form = document.querySelector("#product-form");
     const settingsForm = document.querySelector("#settings-form");
+    let adminStream=null, adminDetector=null, adminScanActive=false;
+    function stopAdminCamera(){
+      adminScanActive=false;
+      if(adminStream){adminStream.getTracks().forEach(track=>track.stop());adminStream=null;}
+      document.querySelector("#admin-camera").hidden=true;
+      document.querySelector("#scan-product-barcode").textContent="مسح الباركود بالكاميرا";
+    }
+    async function startAdminCamera(){
+      const video=document.querySelector("#admin-camera");
+      if(!("BarcodeDetector" in window)){show(productMessage,"المسح بالكاميرا غير مدعوم في هذا المتصفح؛ أدخل الباركود يدوياً.",true);return;}
+      try{
+        adminDetector=new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]});
+        adminStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+        video.srcObject=adminStream;video.hidden=false;await video.play();adminScanActive=true;
+        document.querySelector("#scan-product-barcode").textContent="إيقاف الكاميرا";
+        scanAdminFrame();
+      }catch(error){stopAdminCamera();show(productMessage,"تعذر تشغيل الكاميرا. تحقق من الإذن أو أدخل الباركود يدوياً.",true);}
+    }
+    async function scanAdminFrame(){
+      if(!adminScanActive)return;
+      try{
+        const codes=await adminDetector.detect(document.querySelector("#admin-camera"));
+        if(codes.length){
+          form.elements.barcode.value=codes[0].rawValue;
+          stopAdminCamera();
+          form.elements.name.focus();
+          show(productMessage,"تمت قراءة الباركود. أكمل اسم المنتج وسعر البيع.");
+          return;
+        }
+      }catch{}
+      if(adminScanActive)requestAnimationFrame(scanAdminFrame);
+    }
+    document.querySelector("#scan-product-barcode").addEventListener("click",()=>{
+      if(adminScanActive)stopAdminCamera();else startAdminCamera();
+    });
+    window.addEventListener("pagehide",stopAdminCamera);
     let newManagerUrl = "";
     const show = (el, msg, bad=false) => { el.textContent=msg; el.classList.toggle("error",bad); };
     async function api(path, options={}) {
@@ -121,6 +169,24 @@
       const canvas=document.querySelector("#my-qr");
       const a=document.createElement("a");a.download="bikam-my-access-qr.png";a.href=canvas.toDataURL("image/png");a.click();
     });
+    async function loadProfile(){
+      try{
+        const data=await api("/api/admin/profile");
+        const p=data.profile;
+        document.querySelector("#store-profile").hidden=false;
+        document.querySelector("#store-number").textContent="رقم المتجر: #"+p.store_id;
+        document.querySelector("#store-slug").textContent=p.slug;
+        const date=value=>value?new Date(value.replace(" ","T")+"Z").toLocaleDateString("ar-SA"):"—";
+        document.querySelector("#store-created").textContent=date(p.created_at);
+        document.querySelector("#store-due").textContent=date(p.subscription_expires_at&&new Date(p.subscription_expires_at.replace(" ","T")+"Z")>new Date()?p.subscription_expires_at:p.billing_due_at);
+        document.querySelector("#store-role-title").textContent=p.role==="owner"?"لوحة المالك":"لوحة مدير الإدخالات";
+        document.querySelector("#store-role-description").textContent=p.role==="owner"?
+          "كل أدوات متجرك في مكان واحد، مع تحكم كامل بالمديرين والإعدادات.":
+          (p.can_edit_prices?"أضف المنتجات وحدّث أسعارها حسب الصلاحية الممنوحة لك.":"أضف المنتجات الجديدة؛ تعديل أسعار المنتجات الحالية متاح للمالك فقط.");
+        document.querySelector("#role-label").textContent=p.role==="owner"?"دخول المالك":"دخول مدير الإدخالات";
+        document.querySelector("#product-form").querySelector("button[type=submit]").textContent=p.can_edit_prices?"حفظ المنتج والسعر":"إضافة منتج جديد";
+      }catch(e){show(productMessage,e.message,true);}
+    }
     async function loadProducts() {
       try {
         const data = await api("/api/admin/products");
@@ -214,7 +280,7 @@
       productsList.textContent="رابط الدخول غير مكتمل. افتح QR أو الرابط السري الذي استلمته.";
       show(productMessage,"لا يوجد مفتاح دخول صالح.",true);
     } else {
-      loadProducts();
+      loadProfile();loadProducts();
       api("/api/admin/managers").then(()=>{
         document.querySelector("#role-label").textContent="دخول المالك";
         document.querySelector("#owner-settings").hidden=false;
