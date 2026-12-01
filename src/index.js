@@ -282,6 +282,7 @@ async function renewSuperAdminStore(request, env, storeId) {
     "WHEN datetime(trial_ends_at) > CURRENT_TIMESTAMP THEN trial_ends_at ELSE CURRENT_TIMESTAMP END, '+365 days'), manually_suspended = 0 WHERE id = ?"
   ).bind(storeId).run();
   if (!result.meta.changes) return json({ error: "المتجر غير موجود." }, 404);
+  await writeAudit(env, Number(storeId), null, "annual_subscription_activated", { amount_sar: 120, duration_days: 365 });
   return json({ ok: true });
 }
 
@@ -290,6 +291,7 @@ async function suspendSuperAdminStore(request, env, storeId, suspended) {
   const result = await env.DB.prepare("UPDATE stores SET manually_suspended = ? WHERE id = ?")
     .bind(suspended ? 1 : 0, storeId).run();
   if (!result.meta.changes) return json({ error: "المتجر غير موجود." }, 404);
+  await writeAudit(env, Number(storeId), null, suspended ? "store_manually_suspended" : "store_manual_suspension_removed");
   return json({ ok: true });
 }
 
