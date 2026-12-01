@@ -300,11 +300,11 @@ export default {
     if (path === "/api/stores" && request.method === "POST") return createStore(env, request);
     if (path === "/api/super/login" && request.method === "POST") return superAdminLogin(request, env);
     if (path === "/api/super/stores" && request.method === "GET") return listSuperAdminStores(request, env);
-    const superRenewMatch = path.match(/^\\/api\\/super\\/stores\\/(\\d+)\\/renew$/);
+    const superRenewMatch = path.match(/^\/api\/super\/stores\/(\d+)\/renew$/);
     if (superRenewMatch && request.method === "POST") return renewSuperAdminStore(request, env, superRenewMatch[1]);
-    const superSuspendMatch = path.match(/^\\/api\\/super\\/stores\\/(\\d+)\\/suspend$/);
+    const superSuspendMatch = path.match(/^\/api\/super\/stores\/(\d+)\/suspend$/);
     if (superSuspendMatch && request.method === "POST") return suspendSuperAdminStore(request, env, superSuspendMatch[1], true);
-    const superResumeMatch = path.match(/^\\/api\\/super\\/stores\\/(\\d+)\\/resume$/);
+    const superResumeMatch = path.match(/^\/api\/super\/stores\/(\d+)\/resume$/);
     if (superResumeMatch && request.method === "POST") return suspendSuperAdminStore(request, env, superResumeMatch[1], false);
     if (path === "/api/admin/products" && request.method === "POST") return saveProduct(request, env);
     if (path === "/api/admin/products" && request.method === "GET") return listAdminProducts(request, env);
