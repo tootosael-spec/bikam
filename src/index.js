@@ -104,7 +104,7 @@ async function saveProduct(request, env) {
   }
   try {
     await env.DB.prepare(
-      "INSERT INTO products (barcode, name) VALUES (?, ?) ON CONFLICT(barcode) DO NOTHING"
+      "INSERT INTO products (barcode, name) VALUES (?, ?) ON CONFLICT(barcode) DO UPDATE SET name = excluded.name"
     ).bind(barcode, name).run();
     await env.DB.prepare(
       "INSERT INTO store_products (store_id, barcode, product_name, sale_price, active) VALUES (?, ?, ?, ?, 1) ON CONFLICT(store_id, barcode) DO UPDATE SET product_name = excluded.product_name, sale_price = excluded.sale_price, active = 1, updated_at = CURRENT_TIMESTAMP"
@@ -121,7 +121,7 @@ async function listAdminProducts(request, env) {
   const denied = requireMember(member, "can_manage_products");
   if (denied) return denied;
   const result = await env.DB.prepare(
-    "SELECT barcode, product_name AS name, sale_price AS price, active FROM store_products WHERE store_id = ? ORDER BY updated_at DESC"
+    "SELECT sp.barcode, p.name, sp.sale_price AS price, sp.active FROM store_products sp JOIN products p ON p.barcode = sp.barcode WHERE sp.store_id = ? ORDER BY sp.updated_at DESC"
   ).bind(member.id).all();
   return json({ ok: true, products: result.results || [] });
 }
@@ -234,12 +234,18 @@ async function storeHasAccess(env, storeId) {
   return !!row;
 }
 
+async function lookupCatalog(barcode, env) {
+  if (!barcode || barcode.length > 80) return json({ error: "رقم الباركود غير صحيح." }, 400);
+  const row = await env.DB.prepare("SELECT barcode, name FROM products WHERE barcode = ?").bind(barcode).first();
+  return json(row ? { found: true, ...row } : { found: false });
+}
+
 async function lookupPrice(slug, barcode, env) {
   if (!slug || slug.length > 80 || !barcode || barcode.length > 80) {
     return json({ error: "بيانات البحث غير صحيحة." }, 400);
   }
   const row = await env.DB.prepare(
-    "SELECT sp.sale_price, sp.product_name AS name FROM stores s JOIN store_products sp ON sp.store_id = s.id " +
+    "SELECT sp.sale_price, p.name FROM stores s JOIN store_products sp ON sp.store_id = s.id JOIN products p ON p.barcode = sp.barcode " +
     "WHERE s.slug = ? AND sp.barcode = ? AND sp.active = 1 AND s.manually_suspended = 0 " +
     "AND (datetime(s.trial_ends_at) > CURRENT_TIMESTAMP OR datetime(s.subscription_expires_at) > CURRENT_TIMESTAMP)"
   ).bind(slug, barcode).first();
@@ -351,6 +357,8 @@ export default {
     if (path === "/api/admin/managers" && request.method === "POST") return createManager(request, env);
     const revokeMatch = path.match(/^\/api\/admin\/managers\/(\d+)$/);
     if (revokeMatch && request.method === "DELETE") return revokeManager(request, env, revokeMatch[1]);
+    const catalogMatch = path.match(/^\/api\/catalog\/([^/]+)$/);
+    if (catalogMatch && request.method === "GET") return lookupCatalog(decodeURIComponent(catalogMatch[1]), env);
     const settingsMatch = path.match(/^\/api\/stores\/([a-z0-9-]+)\/customer-settings$/);
     if (settingsMatch && request.method === "GET") return getCustomerSettings(settingsMatch[1], env);
     const priceMatch = path.match(/^\/api\/stores\/([a-z0-9-]+)\/products\/([^/]+)$/);
